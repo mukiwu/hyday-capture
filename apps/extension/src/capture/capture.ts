@@ -113,7 +113,7 @@ async function writeClipping(
     selectionOnly,
     userNote,
   })
-  const written = await writeClippingToVault(dir, clipping, now)
+  const written = await writeClippingToVault(dir, clipping)
   return {
     ...written,
     images: { saved: localized.saved, skipped: localized.skipped },

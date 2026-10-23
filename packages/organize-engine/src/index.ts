@@ -2,6 +2,7 @@
 export {
   buildRawClipping,
   rawClippingFilename,
+  retitleRawClipping,
   normalizeCapturedTitle,
   INBOX_TAG,
 } from './rawClipping'

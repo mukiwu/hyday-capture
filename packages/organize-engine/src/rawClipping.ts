@@ -29,15 +29,6 @@ export type RawClippingOutput = {
   markdown: string
 }
 
-/** 檔名的時間前綴：同一天抓好幾篇時排得出順序，也幾乎不會撞名 */
-function timePrefix(d: Date): string {
-  const p = (n: number, w = 2) => String(n).padStart(w, '0')
-  return (
-    `${p(d.getFullYear(), 4)}-${p(d.getMonth() + 1)}-${p(d.getDate())}-` +
-    `${p(d.getHours())}${p(d.getMinutes())}`
-  )
-}
-
 /**
  * 瀏覽器分頁標題的未讀計數前綴，例如 X 的 `(21) X 上的 老鬼：...`。
  * 限 1 到 3 位數，`(2026) 年度回顧` 這種真的以括號數字開頭的標題不會被誤刪
@@ -52,20 +43,23 @@ export function normalizeCapturedTitle(raw: string): string {
 }
 
 /**
- * frontmatter 標題的長度上限。社群貼文的分頁標題就是整篇內容（X 實測 300 多字），
- * 掛在筆記列表上會炸掉版面。看得出是哪一則就夠，完整內容反正在正文裡，
- * Hyday 整理那一步還會再給它一個像樣的標題。檔名不吃這個上限，它有自己的
+ * 原料檔的檔名即標題（hyday-source 2026-10-23 拍板）：不加時間前綴，frontmatter 的 title
+ * 與檔名主幹一致，Hyday 的雙鏈才能寫成 [[檔名]]。長度上限沿用 safeFileStem 的 60 字
  */
-const MAX_TITLE_LENGTH = 60
-
-function truncateTitle(title: string): string {
-  if (title.length <= MAX_TITLE_LENGTH) return title
-  return `${title.slice(0, MAX_TITLE_LENGTH - 1).trimEnd()}…`
+export function rawClippingFilename(title: string, fallbackUrl: string): string {
+  return `${safeFileStem(normalizeCapturedTitle(title), fallbackUrl)}.md`
 }
 
-/** 原料檔的檔名：擷取時間前綴加安全化的標題 */
-export function rawClippingFilename(title: string, fallbackUrl: string, now: Date): string {
-  return `${timePrefix(now)} ${safeFileStem(normalizeCapturedTitle(title), fallbackUrl)}.md`
+/**
+ * 寫入時撞名改用 `標題 (2)` 這類檔名後，frontmatter 的 title 跟著改成同一個字
+ */
+export function retitleRawClipping(markdown: string, title: string): string {
+  const match = /^---\n([\s\S]*?)\n---/.exec(markdown)
+  if (!match) return markdown
+  const block = match[1] ?? ''
+  if (!/^title:.*$/m.test(block)) return markdown
+  const titleLine = serializeFrontmatter([['title', title]]).split('\n')[1] ?? `title: ${title}`
+  return markdown.replace(block, block.replace(/^title:.*$/m, titleLine))
 }
 
 /**
@@ -102,8 +96,8 @@ export function buildRawClipping(input: RawClippingInput): RawClippingOutput {
   const { extracted, now, selectionOnly = false, userNote } = input
 
   const cleanTitle = normalizeCapturedTitle(extracted.title)
-  const stem = safeFileStem(cleanTitle, extracted.url)
-  const title = truncateTitle(cleanTitle || stem)
+  // 檔名即標題：title 直接用檔名主幹
+  const title = safeFileStem(cleanTitle, extracted.url)
   const timestamp = formatTimestamp(now)
   const published = extracted.published?.trim()
   const author = extracted.author?.trim()
@@ -148,7 +142,7 @@ export function buildRawClipping(input: RawClippingInput): RawClippingOutput {
 
   const body = blocks.join('\n\n')
   return {
-    filename: rawClippingFilename(extracted.title, extracted.url, now),
+    filename: `${title}.md`,
     markdown: body ? `${frontmatter}\n\n${body}\n` : `${frontmatter}\n`,
   }
 }

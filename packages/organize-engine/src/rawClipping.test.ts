@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { buildRawClipping, rawClippingFilename } from './rawClipping'
+import { buildRawClipping, rawClippingFilename, retitleRawClipping } from './rawClipping'
 import type { ExtractedContent } from './types'
 
 // 固定時間，讓檔名前綴與時間戳可斷言
@@ -23,30 +23,35 @@ function split(markdown: string): { fm: string; body: string } {
 }
 
 describe('rawClippingFilename', () => {
-  it('檔名帶擷取時間前綴，同一天多篇排得出順序', () => {
-    expect(rawClippingFilename('為什麼 SQLite 不需要伺服器', 'https://example.com/x', NOW)).toBe(
-      '2026-07-26-1432 為什麼 SQLite 不需要伺服器.md',
+  it('檔名即標題，不加時間前綴', () => {
+    expect(rawClippingFilename('為什麼 SQLite 不需要伺服器', 'https://example.com/x')).toBe(
+      '為什麼 SQLite 不需要伺服器.md',
     )
   })
 
-  it('標題空白時退回網址衍生的名字，前綴照樣有', () => {
-    const name = rawClippingFilename('   ', 'https://example.com/blog/why-sqlite', NOW)
-    expect(name).toBe('2026-07-26-1432 why-sqlite.md')
+  it('標題空白時退回網址衍生的名字', () => {
+    expect(rawClippingFilename('   ', 'https://example.com/blog/why-sqlite')).toBe('why-sqlite.md')
   })
 
   // 2026-07-26 踩過：X 的 document.title 是整條推文，檔名長到 121 字
   it('標題超長時檔名收在可讀範圍，不長到整條貼文', () => {
     const long = '聊聊 QoderWake，可能是目前對 AI 數字員工這個概念落地最認真的一個產品，'.repeat(6)
-    const name = rawClippingFilename(long, 'https://x.com/a/status/1', NOW)
-    expect(name.length).toBeLessThanOrEqual(80)
-    expect(name.startsWith('2026-07-26-1432 ')).toBe(true)
+    const name = rawClippingFilename(long, 'https://x.com/a/status/1')
+    expect(name.length).toBeLessThanOrEqual(64)
     expect(name.endsWith('.md')).toBe(true)
   })
 
   it('標題含路徑分隔字元時清成安全檔名', () => {
-    const name = rawClippingFilename('a/b:c*d', 'https://example.com/x', NOW)
-    expect(name).not.toMatch(/[\\/:*?"<>|]/)
-    expect(name.startsWith('2026-07-26-1432 ')).toBe(true)
+    expect(rawClippingFilename('a/b:c*d', 'https://example.com/x')).not.toMatch(/[\\/:*?"<>|]/)
+  })
+})
+
+describe('retitleRawClipping', () => {
+  it('撞名改名後 frontmatter 的 title 跟著改，內文不動', () => {
+    const out = buildRawClipping({ extracted: fixture(), now: NOW })
+    const renamed = retitleRawClipping(out.markdown, '為什麼 SQLite 不需要伺服器 (2)')
+    expect(split(renamed).fm).toContain('title: 為什麼 SQLite 不需要伺服器 (2)')
+    expect(split(renamed).body).toBe(split(out.markdown).body)
   })
 })
 
@@ -54,7 +59,7 @@ describe('標題裡的半形直線', () => {
   // hyday-source #330：| 是 Hyday 雙鏈的分隔符號，外部標題進來時就換成 -
   it('檔名與 frontmatter 標題都把 | 換成 -，兩邊一致', () => {
     const title = '【#博音】EP242 | 談判大叔'
-    expect(rawClippingFilename(title, 'https://example.com/x', NOW)).toBe('2026-07-26-1432 【#博音】EP242 - 談判大叔.md')
+    expect(rawClippingFilename(title, 'https://example.com/x')).toBe('【#博音】EP242 - 談判大叔.md')
     const { fm } = split(buildRawClipping({ extracted: fixture({ title }), now: NOW }).markdown)
     expect(fm).toContain('EP242 - 談判大叔')
     expect(fm).not.toContain('|')
@@ -88,29 +93,14 @@ describe('buildRawClipping frontmatter', () => {
     const extracted = fixture({ title: '(21) X 上的 老鬼：「聊聊 QoderWake」' })
     const out = buildRawClipping({ extracted, now: NOW })
     expect(split(out.markdown).fm).toContain('title: X 上的 老鬼：「聊聊 QoderWake」')
-    expect(out.filename).toBe('2026-07-26-1432 X 上的 老鬼：「聊聊 QoderWake」.md')
+    expect(out.filename).toBe('X 上的 老鬼：「聊聊 QoderWake」.md')
   })
 
-  // 社群貼文的分頁標題就是整篇內容，看得出是哪一則就夠，完整內容在正文裡；
-  // Hyday 整理那一步會再給它一個像樣的標題
-  it('標題超過 60 字就截斷加省略號', () => {
-    const long = '聊'.repeat(200)
-    const { fm } = split(buildRawClipping({ extracted: fixture({ title: long }), now: NOW }).markdown)
-    const line = fm.split('\n').find((l) => l.startsWith('title:')) ?? ''
-    const value = line.slice('title: '.length)
-    expect(value.length).toBe(60)
-    expect(value.endsWith('…')).toBe(true)
-  })
-
-  it('60 字以內的標題原樣不動', () => {
-    const title = '聊'.repeat(60)
-    const { fm } = split(buildRawClipping({ extracted: fixture({ title }), now: NOW }).markdown)
-    expect(fm).toContain(`title: ${title}`)
-    expect(fm).not.toContain('…')
-  })
-
-  it('檔名不帶省略號，走自己的長度上限', () => {
+  // 檔名即標題：title 與檔名主幹一致，超長標題一起收在檔名的長度上限
+  it('title 等於檔名主幹，超長時一起截短且不加省略號', () => {
     const out = buildRawClipping({ extracted: fixture({ title: '聊'.repeat(200) }), now: NOW })
+    const line = split(out.markdown).fm.split('\n').find((l) => l.startsWith('title:')) ?? ''
+    expect(`${line.slice('title: '.length)}.md`).toBe(out.filename)
     expect(out.filename).not.toContain('…')
   })
 
