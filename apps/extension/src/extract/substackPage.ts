@@ -9,14 +9,14 @@ import { parseWithDefuddle } from './defuddle'
 import { hardenParagraphs } from './hardenParagraphs'
 import { loadMarkdownConverter } from './markdownConverter'
 import type { Page, Source } from './source'
-import { withoutCollectionEmbeds } from './youtubeCollection'
 
 const BODY = '.available-content .body.markup'
-const SUBTITLE = 'article .subtitle'
-/** 部分刊物自訂了付費牆的樣式，沒有標記，只有登入後閱讀這一篇的連結 */
-const PAYWALL = '[data-testid="paywall"], article a[href*="isSignInAttempt=true"][href*="source_post_id="]'
+/** 部分刊物自訂了付費牆的樣式，沒有標記，只有登入或註冊後閱讀這一篇的連結 */
+const PAYWALL = '[data-testid="paywall"], article a[href*="isSignInAttempt=true"]'
 /** 不用播放器判斷：影片形式的 Podcast 沒有音訊播放器，有朗讀功能的一般文章反而有 */
 const PODCAST = '.podcast-post'
+/** 抽取器會移除後面沒有文字的標題，先在結尾放一段文字 */
+const TAIL = 'HYDAYBODYEND'
 
 /** 不帶參數的網址，並編碼會被當成 Markdown 語法的字元；不是網頁位址時回 undefined */
 function plainUrl(href: string): string | undefined {
@@ -48,7 +48,7 @@ function cloneVisible(el: Element): Element {
  * 頁面上看得到的正文。放進只有正文的文件再抽取：付費預覽與 Podcast 的說明常常很短，
  * 直接抽取整頁時會混入頁首、頁尾與留言，也可能改用頁面上隱藏的文字
  */
-async function visibleBody({ document, url }: Page): Promise<string> {
+async function visibleBody({ document, url }: Page, description = ''): Promise<string> {
   const isolated = document.implementation.createHTMLDocument()
   const article = isolated.createElement('article')
   const restore = hardenParagraphs(document)
@@ -58,13 +58,18 @@ async function visibleBody({ document, url }: Page): Promise<string> {
   } finally {
     restore()
   }
+  const tail = isolated.createElement('p')
+  tail.textContent = TAIL
+  article.append(tail)
   isolated.body.append(article)
   const { content } = await parseWithDefuddle(isolated, { url, contentSelector: 'article' })
   const toMarkdown = await loadMarkdownConverter()
-  // 抽取器會移除單獨的標題，正文只有標題時直接轉換
-  const markdown = content?.trim() || toMarkdown(withoutCollectionEmbeds(article.innerHTML), url).trim()
+  const markdown = content?.replace(TAIL, '').trim()
   const subtitle = isolated.createElement('h3')
-  subtitle.textContent = document.querySelector(SUBTITLE)?.textContent?.replace(/\s+/g, ' ').trim() ?? ''
+  // 頁面說明就是副標題，各種版面都有；作者沒有寫副標題時是正文的開頭，不重複存
+  const oneLine = (text: string | null) => (text ?? '').replace(/\s+/g, ' ').trim()
+  const text = oneLine(description)
+  if (!oneLine(article.textContent).startsWith(text.replace(/(…|\.\.\.)$/, ''))) subtitle.textContent = text
   return markdown ? `${toMarkdown(subtitle.outerHTML, url)}\n\n${markdown}`.trim() : ''
 }
 
@@ -76,7 +81,7 @@ export const substackSource: Source = {
     const article = await articleSource.extract(page)
     if (!paywalled && !podcast) return article
 
-    const content = await visibleBody(page)
+    const content = await visibleBody(page, article.metadata.description)
     const blocks = [content || plainUrl(page.url)]
     if (podcast) blocks.push(`[收聽音訊](${audioUrl(page)})`)
     if (paywalled) {

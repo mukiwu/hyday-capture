@@ -248,7 +248,7 @@ describe('打包後的 content script', () => {
     ) => {
       const response = await extractFromPage(packaged, {
         url: `https://letter.example.com/p/demo${query}`,
-        html: `<html><head><title>示範電子報</title><meta name="author" content="示範作者">${head}</head><body>
+        html: `<html><head><title>示範電子報</title><meta name="author" content="示範作者"><meta name="description" content="${subtitle}">${head}</head><body>
           <nav>首頁 封存 關於</nav><article class="${kind} post"><h1 class="post-title">示範電子報</h1><h3 class="subtitle">${subtitle}</h3>
           <div class="available-content"><div class="body markup" dir="auto">${body}</div></div>${after}</article>
           <footer>© 2026 示範電子報 Privacy Terms</footer></body></html>`,
@@ -306,10 +306,27 @@ describe('打包後的 content script', () => {
 
     it('付費牆沒有標記時，以登入後閱讀這一篇的連結判斷', async () => {
       const custom = `<div><h2>Join today</h2><p>$8.33/month</p>
-        <a href="https://substack.com/sign-in?redirect=%2Fp%2Fdemo&for_pub=demo&isSignInAttempt=true&source_post_id=1">Sign In</a></div>`
+        <a href="https://substack.com/sign-in?redirect=%2Fp%2Fdemo&for_pub=demo&isSignInAttempt=true&next=%2Fp%2Fdemo">Sign In</a></div>`
       const { contentMarkdown } = await capture(paragraph, { after: custom })
       expect(contentMarkdown).toMatch(/\n\n> 這是付費文章，內容只到付費牆為止$/)
       expect(contentMarkdown).not.toMatch(/month|Sign In/)
+    })
+
+    it('付費牆前只有訂閱元件時不算有預覽，標題旁的危險內容不存', async () => {
+      const widget = '<div data-component-name="SubscribeWidgetToDOM"><p>Subscribe now</p><form><input></form></div>'
+      expect((await capture(widget, { after: PAYWALL })).contentMarkdown).toBe(
+        'https://letter.example.com/p/demo\n\n> 這是付費文章，頁面沒有提供預覽內容',
+      )
+      const { contentMarkdown } = await capture(
+        '<h2><a href="javascript:run()">第一章</a></h2><iframe srcdoc="<p>x</p>"></iframe>',
+        { after: PAYWALL },
+      )
+      expect(contentMarkdown).toBe('### 示範副標題\n\n## 第一章\n\n> 這是付費文章，內容只到付費牆為止')
+    })
+
+    it('沒有副標題、頁面說明是正文開頭時不重複存', async () => {
+      const { contentMarkdown } = await capture('<p>只有一句預覽，後面還有字</p>', { after: PAYWALL, subtitle: '只有一句預覽…' })
+      expect(contentMarkdown).toBe('只有一句預覽，後面還有字\n\n> 這是付費文章，內容只到付費牆為止')
     })
 
     it('免費文章有朗讀播放器時不當成 Podcast', async () => {
