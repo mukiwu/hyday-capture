@@ -38,7 +38,7 @@ function youtubePage({ captions = true } = {}): string {
 describe('打包後的 content script', () => {
   it('YouTube 影片有章節時，筆記帶章節大綱', async () => {
     const response = await extractFromPage(packaged, {
-      url: `https://www.youtube.com/watch?v=${VIDEO_ID}`,
+      url: `https://www.youtube.com/watch?v=${VIDEO_ID}&pp=tracking`,
       html: youtubePage(),
       fetch: async (url) =>
         url.includes('/api/timedtext')
@@ -49,12 +49,33 @@ describe('打包後的 content script', () => {
     })
 
     if (!response.ok) throw new Error(response.error)
+    expect(response.data.contentMarkdown).toBe(`https://www.youtube.com/watch?v=${VIDEO_ID}`)
     const { markdown } = buildRawClipping({ extracted: response.data, now: new Date(2026, 0, 1) })
     expect(markdown).toContain(
       '## 章節\n\n' +
         `- [0:00](https://www.youtube.com/watch?v=${VIDEO_ID}&t=0) 開場\n` +
         `- [1:30](https://www.youtube.com/watch?v=${VIDEO_ID}&t=90) 重點整理`,
     )
+  })
+
+  it.each([
+    ['提供格式時保留條列與粗體', '<ul><li><strong>重點</strong>說明</li></ul>', /^- +\*\*重點\*\*說明$/],
+    ['沒有提供格式時改讀頁面文字', '<span></span>', /^示範段落/],
+  ])('Notion 頁面%s，標題取網頁標題', async (_name, copied, expected) => {
+    const response = await extractFromPage(packaged, {
+      url: 'https://www.notion.so/demo-1',
+      html: `<html><head><title>示範筆記 | Notion</title><meta property="og:title" content="全站標題"></head>
+        <body><div class="notion-page-content"><p>${'示範段落的文字。'.repeat(20)}</p></div></body></html>`,
+      fetch: async () => new Response(''),
+      prepare: (window) =>
+        window.document.addEventListener('copy', (event) =>
+          (event as unknown as ClipboardEvent).clipboardData?.setData('text/html', copied),
+        ),
+    })
+    expect(response).toMatchObject({
+      ok: true,
+      data: { title: '示範筆記', contentMarkdown: expect.stringMatching(expected) },
+    })
   })
 
   it('X 頁面讀不到貼文時，不把貼文網址送到第三方 fxtwitter', async () => {
@@ -85,6 +106,27 @@ describe('打包後的 content script', () => {
     })
     if (!response.ok) throw new Error(response.error)
     expect(response.data.transcriptMarkdown).toBeUndefined()
+  })
+
+  it('擷取途中自動播放下一支影片時，仍存開始擷取的那一支', async () => {
+    let page: { happyDOM: { setURL(url: string): void } } | undefined
+    const response = await extractFromPage(packaged, {
+      url: `https://www.youtube.com/watch?v=${VIDEO_ID}`,
+      html: '<html><head><title>第一支影片 - YouTube</title></head><body></body></html>',
+      fetch: async () => {
+        page?.happyDOM.setURL('https://www.youtube.com/watch?v=aircAruvnKk')
+        return new Response('{}')
+      },
+      prepare: (window) => (page = window),
+    })
+    expect(response).toMatchObject({
+      ok: true,
+      data: {
+        url: `https://www.youtube.com/watch?v=${VIDEO_ID}`,
+        title: '第一支影片',
+        contentMarkdown: `https://www.youtube.com/watch?v=${VIDEO_ID}`,
+      },
+    })
   })
 
   it('不是 X 的網站讀不到正文時，不把網址送到 X', async () => {
