@@ -106,10 +106,22 @@ function messagesIn(article: Element): HTMLElement[] {
   return marked.filter((el) => !marked.some((other) => other !== el && other.contains(el)))
 }
 
-/** 分享的原貼文可能和分享者並列，也可能包在內層的 article 裡。留言也在內層，但時間連結帶有留言編號 */
+/** 留言也是內層的 article，自己的時間連結帶有留言編號 */
+function isComment(article: Element): boolean {
+  return Array.from(article.querySelectorAll('a[href*="comment_id="]')).some((a) => ownedBy(article)(a) && !a.closest(MESSAGE))
+}
+
+/** 是否位於貼文的留言裡，留言可能附上別篇貼文的預覽 */
+function isInComment(el: Element, post: Element): boolean {
+  if (el === post) return false
+  const parent = el.parentElement?.closest(ARTICLE)
+  return isComment(el) || (parent ? isInComment(parent, post) : false)
+}
+
+/** 分享的原貼文可能和分享者並列，也可能包在內層的 article 裡 */
 function isShare(article: Element): boolean {
-  return nameBlocks(article).length > 1 || messagesIn(article).length > 1 ||
-    Array.from(article.querySelectorAll(ARTICLE)).some((inner) => inner.querySelector(AUTHOR) && !inner.querySelector('a[href*="comment_id="]'))
+  return nameBlocks(article).length > 1 || messagesIn(article).length > 1 || hasSeveralTargets(article) ||
+    Array.from(article.querySelectorAll(ARTICLE)).some((inner) => inner.querySelector(AUTHOR) && !isInComment(inner, article))
 }
 
 /** 還沒載入網址的連結沒有 href、是 `#` 或只有參數，解析後會變成目前網址，不能拿來比對 */
@@ -132,23 +144,30 @@ function targetOf(a: HTMLAnchorElement): string | undefined {
 }
 
 /**
- * 貼文自己的時間連結，指向哪一篇只由它決定。
- *
- * 它是名稱之後第一個指向貼文、影片或照片的連結，在內文與原作者之前（2026-12-28 實測，含分享貼文）。
+ * 名稱之後、內文與原作者之前，指向貼文、影片或照片的連結。
  * 沒有網址的連結可能是追蹤這類操作，也可能是還沒載入的時間連結，兩者無法分辨，所以略過。
- * 內文與原作者都沒有時無法判斷標頭到哪裡結束，有好幾個不同的連結時無法判斷是哪一個，都不猜測
+ * 內文與原作者都沒有時無法判斷標頭到哪裡結束，不猜測
  */
-function timeLink(article: Element): HTMLAnchorElement | undefined {
+function headerLinks(article: Element): HTMLAnchorElement[] {
   const own = ownedBy(article)
   const [name, original] = nameBlocks(article)
   const ends = [original, messagesIn(article)[0]].filter((el) => el !== undefined)
-  if (!name || ends.length === 0) return undefined
-  const links = Array.from(article.querySelectorAll('a')).filter((a) => {
+  if (!name || ends.length === 0) return []
+  return Array.from(article.querySelectorAll('a')).filter((a) => {
     if (!own(a) || name.contains(a) || !isAfter(a, name)) return false
     if (ends.some((end) => end.contains(a) || isAfter(a, end))) return false
     return targetOf(a) !== undefined
   })
-  return new Set(links.map(targetOf)).size === 1 ? links[0] : undefined
+}
+
+/** 標頭指向好幾個不同的內容。分享別人的 Reel 時，原作者沒有名稱標記，只看得出多了一個連結（2026-12-28 實測） */
+function hasSeveralTargets(article: Element): boolean {
+  return new Set(headerLinks(article).map(targetOf)).size > 1
+}
+
+/** 貼文自己的時間連結，指向哪一篇只由它決定。無法確定是哪一個時不猜測 */
+function timeLink(article: Element): HTMLAnchorElement | undefined {
+  return hasSeveralTargets(article) ? undefined : headerLinks(article)[0]
 }
 
 function permalinkOf(article: Element): Permalink | undefined {

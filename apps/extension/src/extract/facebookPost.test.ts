@@ -420,6 +420,15 @@ describe('extractFacebookPost', () => {
     expect((await readSelectedPost(...select(messages()[0]!), PAGE))?.url).toBe(PAGE)
   })
 
+  it('分享別人的 Reel 而原作者沒有名稱標記時不存，選取時不記分享者', async () => {
+    const original = '<a href="/other"></a><a href="/other">原作者</a><a href="/reel/777">2 天</a>'
+    const html = post({ author: '分享者', message: '<div dir="auto">原作者寫的內容</div>' })
+    render(`<div role="main">${html.replace('<div data-ad-rendering-role="story_message">', `${original}$&`)}</div>`)
+    expect(await extractFacebookPost(document, PAGE)).toBeUndefined()
+    expect(await extractFacebookPost(document, POST)).toBeUndefined()
+    expect(await readSelectedPost(...select(messages()[0]!), PAGE)).not.toHaveProperty('author')
+  })
+
   it('其他網站的照片網址不當成來源', async () => {
     render(`<div role="main">${post({ message: '貼文', link: 'https://example.com/photo/1' })}</div>`)
     expect(await extractFacebookPost(document, PAGE)).toBeUndefined()
@@ -435,6 +444,11 @@ describe('extractFacebookPost', () => {
     const card = '<div data-ad-rendering-role="profile_name"><a href="/other">其他作者</a></div>'
     render(`<div role="main">${post({ message: '貼文', rest: comment(card) })}</div>`)
     expect((await extractFacebookPost(document, PAGE))?.contentMarkdown).toBe('貼文')
+    render(`<div role="main">${post({ message: '貼文', rest: comment(post({ author: '其他作者', message: '預覽' })) })}</div>`)
+    expect((await extractFacebookPost(document, PAGE))?.contentMarkdown).toBe('貼文')
+    const quoting = post({ author: '原作者', message: `<a href="${POST}?comment_id=9">某則留言</a>` })
+    render(`<div role="main">${post({ message: '我的想法', rest: quoting })}</div>`)
+    expect(await extractFacebookPost(document, PAGE)).toBeUndefined()
     const inner = post({ author: '原作者', images: '<img src="https://cdn.example/1.jpg" data-width="800">' })
     render(`<div role="main">${post({ message: '<div dir="auto">我的想法</div>', rest: inner })}</div>`)
     expect(await extractFacebookPost(document, PAGE)).toBeUndefined()
