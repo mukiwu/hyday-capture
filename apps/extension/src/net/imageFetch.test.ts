@@ -2,9 +2,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { handleFetchImageMessage } from './imageFetch'
 
 const IMAGE_URL =
-  'https://cdnfile.sspai.com/2026/08/13/example.png?imageView2/2/w/1120/format/webp'
-const SOURCE_URL = 'https://sspai.com/post/113420'
-const SOURCE_ORIGIN = 'https://sspai.com/'
+  'https://cdn.example.com/2026/08/13/example.png?imageView2/2/w/1120/format/webp'
+const SOURCE_URL = 'https://news.example.com/post/1'
+const SOURCE_ORIGIN = 'https://news.example.com/'
 
 describe('圖片下載來源頁情境', () => {
   afterEach(() => {
@@ -90,7 +90,7 @@ describe('圖片要登入才給的情境', () => {
   // {"name":"UnauthorizedError","debugMessage":"Must be authenticated."}，
   // service worker 的 fetch 預設不帶 cookie，於是每張需要登入態的圖都下載失敗
   const NOTION_IMAGE = 'https://app.notion.com/image/attachment%3Aabc%3A01.card(ch13).jpg?table=block'
-  const NOTION_PAGE = 'https://app.notion.com/p/raymondhouch/01-161e6e226632'
+  const NOTION_PAGE = 'https://app.notion.com/p/demo-workspace/01-000000000001'
 
   function stubChrome() {
     vi.stubGlobal('chrome', {
@@ -144,7 +144,7 @@ describe('圖片要登入才給的情境', () => {
     )
     vi.stubGlobal('fetch', fetchMock)
 
-    await handleFetchImageMessage('https://muki.tw/cover.png', 'https://muki.tw/post/1')
+    await handleFetchImageMessage('https://example.com/cover.png', 'https://example.com/post/1')
 
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })

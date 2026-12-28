@@ -9,16 +9,16 @@ import {
 
 describe('parseFacebookVideoUrl', () => {
   it('認得 /reel/<id>，收斂成標準網址', () => {
-    expect(parseFacebookVideoUrl('https://m.facebook.com/reel/2299075694249375/?s=1')).toEqual({
-      id: '2299075694249375',
-      url: 'https://www.facebook.com/reel/2299075694249375',
+    expect(parseFacebookVideoUrl('https://m.facebook.com/reel/1000000000000001/?s=1')).toEqual({
+      id: '1000000000000001',
+      url: 'https://www.facebook.com/reel/1000000000000001',
     })
   })
 
   it('認得 watch 頁與粉專的 /videos/<id>，收斂成 watch 網址', () => {
-    const watch = { id: '1636149924880102', url: 'https://www.facebook.com/watch/?v=1636149924880102' }
-    expect(parseFacebookVideoUrl('https://www.facebook.com/watch/?v=1636149924880102&ref=x')).toEqual(watch)
-    expect(parseFacebookVideoUrl('https://www.facebook.com/somepage/videos/1636149924880102/')).toEqual(watch)
+    const watch = { id: '1000000000000002', url: 'https://www.facebook.com/watch/?v=1000000000000002' }
+    expect(parseFacebookVideoUrl('https://www.facebook.com/watch/?v=1000000000000002&ref=x')).toEqual(watch)
+    expect(parseFacebookVideoUrl('https://www.facebook.com/somepage/videos/1000000000000002/')).toEqual(watch)
   })
 
   it('Reel 首頁、watch 首頁與其他網站不算', () => {
@@ -33,7 +33,7 @@ describe('videoFromScriptJson', () => {
   const story = (videoId: string, text: string) => ({
     attachments: [{ media: { id: videoId } }],
     message: { text },
-    creation_time: 1789635022,
+    creation_time: 1767225600,
     actors: [{ name: '作者名' }],
   })
 
@@ -42,7 +42,7 @@ describe('videoFromScriptJson', () => {
     expect(videoFromScriptJson(json, '42')).toEqual({
       caption: '說明\n#tag',
       author: '作者名',
-      published: new Date(1789635022 * 1000).toISOString(),
+      published: new Date(1767225600 * 1000).toISOString(),
     })
   })
 
@@ -83,7 +83,7 @@ describe('videoFromScriptJson', () => {
     const expected = {
       caption: '說明',
       author: '作者名',
-      published: new Date(1789635022 * 1000).toISOString(),
+      published: new Date(1767225600 * 1000).toISOString(),
     }
     expect(videoFromScriptJson([story('42', '說明'), empty], '42')).toEqual(expected)
     expect(videoFromScriptJson([empty, story('42', '說明')], '42')).toEqual(expected)
@@ -143,7 +143,7 @@ describe('facebookVideoMarkdown 無法嵌入', () => {
 
 describe('facebookVideoTitle', () => {
   it('拿說明第一行當標題，過長截斷', () => {
-    expect(facebookVideoTitle('🥔 韓式煎餅\n第二行', '作者')).toBe('🥔 韓式煎餅')
+    expect(facebookVideoTitle('🎈 示範說明\n第二行', '作者')).toBe('🎈 示範說明')
     expect(facebookVideoTitle('字'.repeat(80), '作者')).toBe('字'.repeat(60) + '…')
   })
 

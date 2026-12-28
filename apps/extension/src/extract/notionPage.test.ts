@@ -13,14 +13,14 @@ import {
 
 describe('isNotionUrl', () => {
   it('認得 Notion 會出現的幾個網域', () => {
-    expect(isNotionUrl('https://app.notion.com/p/raymondhouch/01-161e6e226632')).toBe(true)
+    expect(isNotionUrl('https://app.notion.com/p/demo-workspace/01-000000000001')).toBe(true)
     expect(isNotionUrl('https://www.notion.so/Page-abc123')).toBe(true)
     expect(isNotionUrl('https://notion.so/abc123')).toBe(true)
     expect(isNotionUrl('https://muki.notion.site/Page-abc123')).toBe(true)
   })
 
   it('不是 Notion 的站就不走這條路', () => {
-    expect(isNotionUrl('https://muki.tw/notion-tips/')).toBe(false)
+    expect(isNotionUrl('https://example.com/notion-tips/')).toBe(false)
     expect(isNotionUrl('https://www.youtube.com/watch?v=aR97E7aKEgg')).toBe(false)
   })
 
@@ -39,30 +39,30 @@ describe('attachmentIdFrom', () => {
   // 2026-09-05 實測：剪貼簿 HTML 的 img 是 attachment: 內部協定，
   // 同一張圖在頁面 DOM 裡是 app.notion.com/image/ 的 proxy 網址，
   // 兩邊都認得出同一個 id，才配得回可下載的網址
-  const ID = 'a0dc42cd-6080-4832-b43c-e52dcc17793e'
-  const FROM_CLIPBOARD = `attachment:${ID}:lifehacker_divider.png`
+  const ID = 'abcdef00-0000-4000-8000-000000000001'
+  const FROM_CLIPBOARD = `attachment:${ID}:demo_divider.png`
 
   it('認得剪貼簿那份的 attachment 協定', () => {
     expect(attachmentIdFrom(FROM_CLIPBOARD)).toBe(ID)
   })
 
   it('認得 DOM 裡包了一層編碼的 proxy 網址', () => {
-    const src = `https://app.notion.com/image/attachment%3A${ID}%3Alifehacker_divider.png?table=block&width=1420`
+    const src = `https://app.notion.com/image/attachment%3A${ID}%3Ademo_divider.png?table=block&width=1420`
     expect(attachmentIdFrom(src)).toBe(ID)
   })
 
   it('proxy 網址把 S3 網址整個包進路徑時，再往內解一層也認得', () => {
-    const inner = `https%3A%2F%2Fs3-us-west-2.amazonaws.com%2Fpublic.notion-static.com%2Fattachment%253A${ID}%253Alifehacker_divider.png`
+    const inner = `https%3A%2F%2Fs3-us-west-2.amazonaws.com%2Fpublic.notion-static.com%2Fattachment%253A${ID}%253Ademo_divider.png`
     expect(attachmentIdFrom(`https://app.notion.com/image/${inner}?table=block`)).toBe(ID)
   })
 
   it('兩邊抽出來的 id 相同，圖片才配得起來', () => {
-    const fromDom = `https://app.notion.com/image/attachment%3A${ID}%3Alifehacker_divider.png?table=block`
+    const fromDom = `https://app.notion.com/image/attachment%3A${ID}%3Ademo_divider.png?table=block`
     expect(attachmentIdFrom(FROM_CLIPBOARD)).toBe(attachmentIdFrom(fromDom))
   })
 
   it('一般圖片網址沒有 attachment id', () => {
-    expect(attachmentIdFrom('https://muki.tw/wp-content/uploads/2026/01/cover.jpg')).toBeUndefined()
+    expect(attachmentIdFrom('https://example.com/wp-content/uploads/2026/01/cover.jpg')).toBeUndefined()
     expect(attachmentIdFrom('')).toBeUndefined()
   })
 
@@ -73,7 +73,7 @@ describe('attachmentIdFrom', () => {
 
 describe('resolveAttachmentImages', () => {
   // Notion 剪貼簿那份的 img 只帶 src 與 alt（2026-09-05 實測 8 張都是）
-  const ID = 'a0dc42cd-6080-4832-b43c-e52dcc17793e'
+  const ID = 'abcdef00-0000-4000-8000-000000000001'
   const PROXY = `https://app.notion.com/image/attachment%3A${ID}%3Adivider.png?table=block&width=1420`
   const resolve = (id: string) => (id === ID ? PROXY : undefined)
 
@@ -92,7 +92,7 @@ describe('resolveAttachmentImages', () => {
   })
 
   it('本來就是一般網址的圖不動它', () => {
-    const html = '<img src="https://muki.tw/cover.jpg" alt="封面">'
+    const html = '<img src="https://example.com/cover.jpg" alt="封面">'
     expect(resolveAttachmentImages(html, resolve)).toBe(html)
   })
 
@@ -120,8 +120,8 @@ describe('resolveAttachmentImages', () => {
 
 describe('notionTitleFrom', () => {
   it('去掉 Notion 接在後面的站名', () => {
-    expect(notionTitleFrom('01｜怎麼跳脫普通人賽道，成為掌控生活的現代人？ | Notion')).toBe(
-      '01｜怎麼跳脫普通人賽道，成為掌控生活的現代人？',
+    expect(notionTitleFrom('01｜如何整理示範筆記，讓每個單元更容易閱讀？ | Notion')).toBe(
+      '01｜如何整理示範筆記，讓每個單元更容易閱讀？',
     )
   })
 
@@ -272,11 +272,11 @@ describe('stripNotionIcons', () => {
 
 describe('unlinkAttachments', () => {
   // 2026-09-06 實案：Notion 的音檔 block 複製出來是一條 href 為 attachment: 內部協定的連結，
-  // 落進筆記變成 [1.發刊詞.mp3](attachment:…) 點不開。Hyday 的資產白名單只收圖片，
+  // 落進筆記變成 [1.示範音檔.mp3](attachment:…) 點不開。Hyday 的資產白名單只收圖片，
   // 就算下載了也吃不下，拆掉連結留檔名文字最誠實
   it('attachment 協定的連結拆掉只留文字', () => {
-    const html = '<p><a href="attachment:9095764d-e621-4bf4-a88e-f6c8a40f7d42:1.%E7%99%BC%E5%88%8A%E8%A9%9E.mp3">1.發刊詞.mp3</a></p>'
-    expect(unlinkAttachments(html)).toBe('<p>1.發刊詞.mp3</p>')
+    const html = '<p><a href="attachment:00000000-0000-4000-8000-000000000002:1.%E7%A4%BA%E7%AF%84%E9%9F%B3%E6%AA%94.mp3">1.示範音檔.mp3</a></p>'
+    expect(unlinkAttachments(html)).toBe('<p>1.示範音檔.mp3</p>')
   })
 
   it('單引號寫法的也拆', () => {
@@ -290,7 +290,7 @@ describe('unlinkAttachments', () => {
   })
 
   it('一般網址的連結不動', () => {
-    const html = '<a href="https://raymondhouch.com/about/">官網的關於我</a>'
+    const html = '<a href="https://example.com/about/">官網的關於我</a>'
     expect(unlinkAttachments(html)).toBe(html)
   })
 

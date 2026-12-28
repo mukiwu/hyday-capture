@@ -35,7 +35,7 @@ describe('rawClippingFilename', () => {
 
   // 2026-07-26 踩過：X 的 document.title 是整條推文，檔名長到 121 字
   it('標題超長時檔名收在可讀範圍，不長到整條貼文', () => {
-    const long = '聊聊 QoderWake，可能是目前對 AI 數字員工這個概念落地最認真的一個產品，'.repeat(6)
+    const long = '這是一段自編的示範貼文，用來確認很長的標題會收在可讀的檔名範圍，'.repeat(6)
     const name = rawClippingFilename(long, 'https://x.com/a/status/1')
     expect(name.length).toBeLessThanOrEqual(64)
     expect(name.endsWith('.md')).toBe(true)
@@ -58,10 +58,10 @@ describe('retitleRawClipping', () => {
 describe('標題裡的半形直線', () => {
   // hyday-source #330：| 是 Hyday 雙鏈的分隔符號，外部標題進來時就換成 -
   it('檔名與 frontmatter 標題都把 | 換成 -，兩邊一致', () => {
-    const title = '【#博音】EP242 | 談判大叔'
-    expect(rawClippingFilename(title, 'https://example.com/x')).toBe('【#博音】EP242 - 談判大叔.md')
+    const title = '【#示範節目】EP1 | 示範單集'
+    expect(rawClippingFilename(title, 'https://example.com/x')).toBe('【#示範節目】EP1 - 示範單集.md')
     const { fm } = split(buildRawClipping({ extracted: fixture({ title }), now: NOW }).markdown)
-    expect(fm).toContain('EP242 - 談判大叔')
+    expect(fm).toContain('EP1 - 示範單集')
     expect(fm).not.toContain('|')
   })
 })
@@ -88,12 +88,12 @@ describe('buildRawClipping frontmatter', () => {
     expect(fm).toContain('sourceDomain: example.com')
   })
 
-  // 2026-07-26 踩過：X 的分頁標題帶未讀計數，落檔變成「(21) X 上的 老鬼：...」
+  // 2026-07-26 踩過：X 的分頁標題帶未讀計數，落檔變成「(21) X 上的 示範帳號：...」
   it('標題去掉瀏覽器分頁的未讀計數前綴', () => {
-    const extracted = fixture({ title: '(21) X 上的 老鬼：「聊聊 QoderWake」' })
+    const extracted = fixture({ title: '(21) X 上的 示範帳號：「示範貼文內容」' })
     const out = buildRawClipping({ extracted, now: NOW })
-    expect(split(out.markdown).fm).toContain('title: X 上的 老鬼：「聊聊 QoderWake」')
-    expect(out.filename).toBe('X 上的 老鬼：「聊聊 QoderWake」.md')
+    expect(split(out.markdown).fm).toContain('title: X 上的 示範帳號：「示範貼文內容」')
+    expect(out.filename).toBe('X 上的 示範帳號：「示範貼文內容」.md')
   })
 
   // 檔名即標題：title 與檔名主幹一致，超長標題一起收在檔名的長度上限
@@ -116,9 +116,9 @@ describe('buildRawClipping frontmatter', () => {
   })
 
   it('抓得到作者與發佈日就記，發佈日正規化成 YYYY-MM-DD', () => {
-    const extracted = fixture({ author: 'Richard Hipp', published: '2026-03-11T08:00:00.000Z' })
+    const extracted = fixture({ author: '示範作者', published: '2026-03-11T08:00:00.000Z' })
     const { fm } = split(buildRawClipping({ extracted, now: NOW }).markdown)
-    expect(fm).toContain('author: Richard Hipp')
+    expect(fm).toContain('author: 示範作者')
     expect(fm).toMatch(/publishedAt: "2026-03-\d{2}"/)
   })
 

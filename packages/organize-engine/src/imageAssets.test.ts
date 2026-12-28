@@ -27,7 +27,7 @@ describe('findRemoteImageUrls', () => {
     // Notion 實案（2026-09-06）：檔名是 01.滿版字卡(ch1,3).jpg，網址中段就帶著括號。
     // 正則在第一個右括號截斷，抓到半截網址、下載必然失敗，圖片就留在遠端。
     // CommonMark 本來就允許 link destination 帶成對的括號
-    const url = 'https://app.notion.com/image/attachment%3A2982633b%3A01.card(ch13).jpg?table=block'
+    const url = 'https://app.notion.com/image/attachment%3A00000000%3A01.card(ch13).jpg?table=block'
     expect(findRemoteImageUrls(`![字卡](${url})`)).toEqual([url])
   })
 
@@ -82,8 +82,8 @@ describe('assetFileName', () => {
   })
 
   it('網址沒有副檔名時吃 content-type', () => {
-    const name = assetFileName('https://pbs.twimg.com/media/HIsTuFUbkAAJfNR', 'image/jpeg')
-    expect(name).toMatch(/^HIsTuFUbkAAJfNR-[0-9a-f]{8}\.jpg$/)
+    const name = assetFileName('https://pbs.twimg.com/media/DEMOMEDIA000001', 'image/jpeg')
+    expect(name).toMatch(/^DEMOMEDIA000001-[0-9a-f]{8}\.jpg$/)
   })
 
   it('查詢字串不進檔名', () => {
@@ -125,10 +125,10 @@ describe('assetFileName', () => {
 
   it('最後一段帶命名空間前綴時只取冒號後那截當名字', () => {
     // Notion 實案（2026-09-06）：附件網址解到底是 attachment:<uuid>:01.滿版字卡(ch13).jpg，
-    // uuid 就把 40 字元的名字吃滿，落檔是 attachment-2982633b-e0c1-4cdc-ad75-d825b-xxxx.jpg，
+    // uuid 就把 40 字元的名字吃滿，落檔是 attachment-00000000-0000-4000-8000-00000-xxxx.jpg，
     // 看不出是哪張圖。冒號本來就是檔名的非法字元，它前面那段幾乎一定是命名空間不是名字
     const url =
-      'https://app.notion.com/image/attachment%3A2982633b-e0c1-4cdc-ad75-d825b070f77b%3A01.%E6%BB%BF%E7%89%88%E5%AD%97%E5%8D%A1(ch13).jpg?table=block&width=1410'
+      'https://app.notion.com/image/attachment%3A00000000-0000-4000-8000-000000000003%3A01.%E6%BB%BF%E7%89%88%E5%AD%97%E5%8D%A1(ch13).jpg?table=block&width=1410'
     expect(assetFileName(url)).toMatch(/^01\.滿版字卡-ch13-[0-9a-f]{8}\.jpg$/)
   })
 
@@ -167,7 +167,7 @@ describe('unwrapLinkedImages', () => {
   })
 
   it('外層連結網址含中括號（FB 的追蹤參數）也拆得掉', () => {
-    const md = '[![](assets/a.jpg)](https://www.facebook.com/photo/?fbid=1&__cft__[0]=AZbBmn_eMW)'
+    const md = '[![](assets/a.jpg)](https://www.facebook.com/photo/?fbid=1&__cft__[0]=demoTracking)'
     expect(unwrapLinkedImages(md)).toBe('![](assets/a.jpg)')
   })
 

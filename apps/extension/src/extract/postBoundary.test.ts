@@ -1,15 +1,15 @@
 import { describe, it, expect } from 'vitest'
 import { isSelfPermalink, isNavLikeContainer } from './postBoundary'
 
-const PAGE = 'https://www.facebook.com/max.cc.lai/posts/pfbid02em2tT6'
+const PAGE = 'https://www.facebook.com/demo.author/posts/pfbidDemoTarget'
 
 describe('isSelfPermalink', () => {
   it('同路徑就算，查詢字串不同不影響（貼文時間戳連結會帶追蹤參數）', () => {
-    expect(isSelfPermalink(`${PAGE}?__cft__[0]=AZan_2jj`, PAGE)).toBe(true)
+    expect(isSelfPermalink(`${PAGE}?__cft__[0]=demoTracking`, PAGE)).toBe(true)
   })
 
   it('相對路徑也解得出來', () => {
-    expect(isSelfPermalink('/max.cc.lai/posts/pfbid02em2tT6', PAGE)).toBe(true)
+    expect(isSelfPermalink('/demo.author/posts/pfbidDemoTarget', PAGE)).toBe(true)
   })
 
   it('結尾斜線不算差異', () => {
@@ -17,11 +17,11 @@ describe('isSelfPermalink', () => {
   })
 
   it('別人的貼文不算', () => {
-    expect(isSelfPermalink('https://www.facebook.com/elct9620/posts/pfbid0KoQ3', PAGE)).toBe(false)
+    expect(isSelfPermalink('https://www.facebook.com/other.author/posts/pfbidDemoOther', PAGE)).toBe(false)
   })
 
   it('跨網域不算', () => {
-    expect(isSelfPermalink('https://x.com/max.cc.lai/posts/pfbid02em2tT6', PAGE)).toBe(false)
+    expect(isSelfPermalink('https://x.com/demo.author/posts/pfbidDemoTarget', PAGE)).toBe(false)
   })
 
   it('純錨點與空 href 不算', () => {
@@ -31,10 +31,10 @@ describe('isSelfPermalink', () => {
   })
 
   it('同路徑但帶 fragment 是頁內跳轉，不算永久連結（WordPress 留言表單的取消回覆連結）', () => {
-    // muki.tw 實案（2026-08-05）：/文章路徑/#respond 被誤認成自我永久連結，
+    // 實案（2026-08-05）：/文章路徑/#respond 被誤認成自我永久連結，
     // 留言表單被標成正文容器，抽出空內容報「抽取不到正文」
-    const wp = 'https://muki.tw/ai-workflows-through-constraints/'
-    expect(isSelfPermalink('/ai-workflows-through-constraints/#respond', wp)).toBe(false)
+    const wp = 'https://example.com/demo-article/'
+    expect(isSelfPermalink('/demo-article/#respond', wp)).toBe(false)
     expect(isSelfPermalink(`${wp}#comments`, wp)).toBe(false)
   })
 
