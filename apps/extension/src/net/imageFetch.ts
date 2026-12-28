@@ -91,12 +91,13 @@ function downloadRules(image: URL, page: URL | undefined): chrome.declarativeNet
   })
   const domains = loginDomains(image, page)
   if (domains.length > 0) {
-    // 帶登入狀態的下載轉址到其他網站時，不帶那個網站的登入狀態
+    // 帶登入狀態的下載轉址到其他網站時，不帶那個網站的登入狀態，也不讓它改寫
     rules.push({
       priority: 3,
       action: {
         type: 'modifyHeaders' as chrome.declarativeNetRequest.RuleActionType,
         requestHeaders: [{ header: 'Cookie', operation: 'remove' as chrome.declarativeNetRequest.HeaderOperation }],
+        responseHeaders: [{ header: 'Set-Cookie', operation: 'remove' as chrome.declarativeNetRequest.HeaderOperation }],
       },
       condition: { ...ownDownloads, excludedRequestDomains: domains },
     })
@@ -145,6 +146,13 @@ export function needsCredentialedRetry(status: number): boolean {
 
 type Downloaded = { bytes: Uint8Array; contentType: string | null }
 
+/** 登入頁這類網頁不能存成圖片。伺服器可能沒有標示類型，所以也看內容開頭 */
+function isWebPage(contentType: string | null, buffer: ArrayBuffer): boolean {
+  if (/^\s*(text\/html|application\/xhtml\+xml)\b/i.test(contentType ?? '')) return true
+  const start = new TextDecoder().decode(buffer.slice(0, 1024))
+  return /^\s*(?:<\?xml[^>]*>\s*)?(?:<!--[\s\S]*?-->\s*)*<(?:!doctype\s+html|html|head|body|script|meta|title)\b/i.test(start)
+}
+
 /** 規則是整個擴充功能共用的，同時只下載一張圖，兩次擷取才不會套用到對方的規則 */
 let queue: Promise<unknown> = Promise.resolve()
 
@@ -178,7 +186,9 @@ async function readImageAlone(url: string, sourceUrl?: string): Promise<Download
     }
     // 擴充功能有網站的存取權時，沒有指定 omit 就會送出該網站的 cookie
     let res = await fetch(url, { ...init, credentials: 'omit' })
-    if (guarded && needsCredentialedRetry(res.status) && loginDomains(image, page).length > 0) {
+    // 轉址之後的狀態碼來自最後一個網址，要登入的若是其他網站就不重試
+    const answered = webUrl(res.url) ?? image
+    if (guarded && needsCredentialedRetry(res.status) && [image, answered].every((url) => loginDomains(url, page).length > 0)) {
       // 圖片鎖在登入態後面時，帶上使用者在該站既有的 cookie 再試一次。
       // Notion 實案（2026-09-06）：app.notion.com/image/ 匿名回 401
       // {"name":"UnauthorizedError"}，而使用者本人在瀏覽器裡是看得到那張圖的
@@ -186,8 +196,8 @@ async function readImageAlone(url: string, sourceUrl?: string): Promise<Download
     }
     if (!res.ok) throw new Error(`圖片下載失敗 ${res.status}`)
     const contentType = res.headers.get('content-type')
-    if (/^\s*(text\/html|application\/xhtml\+xml)\b/i.test(contentType ?? '')) throw new Error('圖片網址回傳的是網頁')
     const buffer = await res.arrayBuffer()
+    if (isWebPage(contentType, buffer)) throw new Error('圖片網址回傳的是網頁')
     if (buffer.byteLength > MAX_IMAGE_BYTES) {
       throw new Error(`圖片超過 ${Math.round(MAX_IMAGE_BYTES / 1024 / 1024)}MB 上限，略過`)
     }

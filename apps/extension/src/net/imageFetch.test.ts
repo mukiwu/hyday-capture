@@ -181,6 +181,7 @@ describe('圖片要登入才給的情境', () => {
 
     const cookie = rules.find(({ action }) => action.requestHeaders?.some(({ header }) => header === 'Cookie'))
     expect(cookie?.condition.excludedRequestDomains).toEqual(['192.168.1.5'])
+    expect(cookie?.action.responseHeaders).toEqual([{ header: 'Set-Cookie', operation: 'remove' }])
     expect(removed.removeRuleIds).toEqual(expect.arrayContaining(rules.map(({ id }) => id)))
   })
 
@@ -202,6 +203,30 @@ describe('圖片要登入才給的情境', () => {
     stubChrome()
     vi.stubGlobal('fetch', vi.fn(async () => new Response('<p>登入</p>', { headers: { 'content-type': 'text/html; charset=utf-8' } })))
     expect(await handleFetchImageMessage('https://example.com/a.png', 'https://example.com/')).toMatchObject({ ok: false })
+  })
+
+  it('轉址到其他網站才要求登入時，不帶登入態重試', async () => {
+    stubChrome()
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>
+      Object.defineProperty(new Response('', { status: 401 }), 'url', { value: 'https://other.example.org/login' }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await handleFetchImageMessage('https://example.com/a.png', 'https://example.com/')
+
+    expect(fetchMock.mock.calls.map(([, init]) => init?.credentials)).toEqual(['omit'])
+  })
+
+  it.each([
+    ['<!DOCTYPE html><html><body>登入</body></html>', false],
+    ['\n<!-- 註解 -->\n<html lang="zh">', false],
+    ['<?xml version="1.0"?><!DOCTYPE html>', false],
+    ['<?xml version="1.0"?><!-- 圖 --><svg xmlns="http://www.w3.org/2000/svg"></svg>', true],
+    ['<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" ""><svg></svg>', true],
+    ['\u0089PNG', true],
+  ])('沒有標示類型時看內容開頭：%s', async (body, ok) => {
+    stubChrome()
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(new TextEncoder().encode(body))))
+    expect((await handleFetchImageMessage('https://example.com/a.png', 'https://example.com/')).ok).toBe(ok)
   })
 
   it('規則建不起來時仍匿名下載，但不跟著轉址也不帶登入態', async () => {
