@@ -223,6 +223,7 @@ describe('圖片要登入才給的情境', () => {
     ['<?xml version="1.0"?><!-- 圖 --><svg xmlns="http://www.w3.org/2000/svg"></svg>', true],
     ['<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" ""><svg></svg>', true],
     ['\u0089PNG', true],
+    ['<!---->'.repeat(146) + 'x', true],
   ])('沒有標示類型時看內容開頭：%s', async (body, ok) => {
     stubChrome()
     vi.stubGlobal('fetch', vi.fn(async () => new Response(new TextEncoder().encode(body))))

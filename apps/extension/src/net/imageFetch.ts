@@ -149,8 +149,9 @@ type Downloaded = { bytes: Uint8Array; contentType: string | null }
 /** 登入頁這類網頁不能存成圖片。伺服器可能沒有標示類型，所以也看內容開頭 */
 function isWebPage(contentType: string | null, buffer: ArrayBuffer): boolean {
   if (/^\s*(text\/html|application\/xhtml\+xml)\b/i.test(contentType ?? '')) return true
-  const start = new TextDecoder().decode(buffer.slice(0, 1024))
-  return /^\s*(?:<\?xml[^>]*>\s*)?(?:<!--[\s\S]*?-->\s*)*<(?:!doctype\s+html|html|head|body|script|meta|title)\b/i.test(start)
+  // 先拿掉註解再比對，合在同一個規則裡會讓刻意排列的內容比對不完
+  const start = new TextDecoder().decode(buffer.slice(0, 1024)).replace(/<!--[\s\S]*?-->/g, '')
+  return /^\s*(?:<\?xml[^>]*>\s*)?<(?:!doctype\s+html|html|head|body|script|meta|title)\b/i.test(start)
 }
 
 /** 規則是整個擴充功能共用的，同時只下載一張圖，兩次擷取才不會套用到對方的規則 */
