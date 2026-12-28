@@ -794,6 +794,11 @@ describe('打包後的 content script', () => {
       expect(markdown).toMatch(/(^|\n)```\na\n\n<img src=x onerror=run\(\)>\n```\n+後$/)
     })
 
+    it('公式裡的 iframe 同樣只留連結', async () => {
+      const html = '<p>前</p><math><mtext><pre>a</pre></mtext><iframe src="https://evil.example/"></iframe></math>'
+      expect(await select(`<div id="pick">${html}</div>`, all)).not.toContain('<iframe')
+    })
+
     it('只選到圖表裡的文字時存成文字', async () => {
       const html = '<svg><text>&lt;img src=x onerror=run()&gt;</text></svg>'
       expect(await select(`<div id="pick">${html}</div>`, all)).toBe('\\<img src=x onerror=run()>')

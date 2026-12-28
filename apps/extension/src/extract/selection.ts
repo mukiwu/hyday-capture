@@ -233,7 +233,7 @@ function tidy(doc: Document, pageUrl: string, preserveNewlines: boolean): void {
     else a.replaceWith(...a.childNodes)
   }
   // 標題只能有一行
-  for (const br of doc.querySelectorAll(':is(h1, h2, h3, h4, h5, h6) br')) br.replaceWith(' ')
+  for (const br of doc.querySelectorAll(':is(h1, h2, h3, h4, h5, h6) br')) if (!br.closest('pre')) br.replaceWith(' ')
   for (const formula of doc.querySelectorAll('.katex-html')) {
     if (formula.parentElement?.querySelector('.katex-mathml')) formula.remove()
   }
@@ -249,8 +249,9 @@ function tidy(doc: Document, pageUrl: string, preserveNewlines: boolean): void {
     const url = webUrl(media.getAttribute('src') ?? media.getAttribute('data-src'), pageUrl)
     if (url) media.setAttribute('src', url)
     else media.removeAttribute('src')
-    if (/^(VIDEO|AUDIO|SOURCE)$/.test(media.tagName) && !url && !media.querySelector('source')) media.remove()
-    if (media.tagName !== 'IFRAME' || (url && EMBED_HOST.test(new URL(url).hostname))) continue
+    // 公式裡的元素 tagName 是小寫
+    if (/^(video|audio|source)$/.test(media.localName) && !url && !media.querySelector('source')) media.remove()
+    if (media.localName !== 'iframe' || (url && EMBED_HOST.test(new URL(url).hostname))) continue
     const link = doc.createElement('a')
     if (url) link.href = url
     link.textContent = url ?? ''
