@@ -19,6 +19,8 @@ import { localizeImages } from './localizeImages'
 import { fetchImageDirect, type ImageFetcher } from '../net/imageFetch'
 
 export type CaptureResult = WriteResult & {
+  /** 要在結果畫面告訴使用者的補充說明 */
+  notice?: string
   images: {
     saved: number
     skipped: number
@@ -119,6 +121,7 @@ async function writeClipping(
   const written = await writeClippingToVault(dir, clipping)
   return {
     ...written,
+    notice: extracted.notice,
     images: { saved: localized.saved, skipped: localized.skipped },
   }
 }

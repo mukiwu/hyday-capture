@@ -182,4 +182,54 @@ describe('打包後的 content script', () => {
     expect(response.data.contentMarkdown).toContain('主題內文')
     expect(response.data.contentMarkdown).not.toMatch(/youtube|!\[|<iframe/)
   })
+
+  const facebookFeed = (first: string, second: string) =>
+    [first, second]
+      .map(
+        (name) => `<div role="article"><h3><a href="/${name}">${name}</a></h3>
+          <a href="https://www.facebook.com/${name}/posts/pfbid${name}">1 小時</a>
+          <div data-ad-rendering-role="story_message"><div dir="auto" id="${name}">${name} 的內文</div></div></div>`,
+      )
+      .join('')
+
+  it('Facebook 找不到貼文時請使用者改用選取，不存整頁內容', async () => {
+    const response = await extractFromPage(packaged, {
+      url: 'https://www.facebook.com/demo.page',
+      html: '<html><body><div role="main"><p>很長的介面文字</p></div></body></html>',
+      fetch: async () => new Response(''),
+    })
+    expect(response).toEqual({
+      ok: false,
+      error: '找不到可擷取的 Facebook 貼文，請先選取文字，再以右鍵選單擷取選取內容',
+    })
+  })
+
+  it('Facebook 擷取選取內容時，作者與來源取自選取位置所在的貼文', async () => {
+    const response = await extractFromPage(packaged, {
+      url: 'https://www.facebook.com/',
+      html: `<html><head><title>Facebook</title></head><body><div role="main">${facebookFeed('first', 'second')}</div></body></html>`,
+      fetch: async () => new Response(''),
+      message: { type: 'HYDAY_EXTRACT_SELECTION' },
+      prepare: (window) => window.getSelection()!.selectAllChildren(window.document.getElementById('second')!),
+    })
+    expect(response).toMatchObject({
+      ok: true,
+      data: {
+        contentMarkdown: 'second 的內文',
+        author: 'second',
+        url: 'https://www.facebook.com/second/posts/pfbidsecond',
+      },
+    })
+  })
+
+  it('Facebook 頁面沒有貼文時，仍可擷取選取內容', async () => {
+    const response = await extractFromPage(packaged, {
+      url: 'https://www.facebook.com/demo.page',
+      html: '<html><head><title>示範頁面</title></head><body><p id="text">選取的文字</p></body></html>',
+      fetch: async () => new Response(''),
+      message: { type: 'HYDAY_EXTRACT_SELECTION' },
+      prepare: (window) => window.getSelection()!.selectAllChildren(window.document.getElementById('text')!),
+    })
+    expect(response).toMatchObject({ ok: true, data: { contentMarkdown: '選取的文字', title: '示範頁面' } })
+  })
 })

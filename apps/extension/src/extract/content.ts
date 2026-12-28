@@ -19,6 +19,7 @@ import {
 import { loadMarkdownConverter } from './markdownConverter'
 import { parseWithDefuddle } from './defuddle'
 import { UNSUPPORTED_COLLECTION } from './youtubeCollection'
+import { extractFacebookPost, isFacebookPostPage, readSelectedPost } from './facebookPost'
 import {
   extractFacebookVideo,
   facebookVideoMarkdown,
@@ -238,6 +239,14 @@ async function parsePage(): Promise<ParsedPage> {
     }
   }
 
+  if (isFacebookPostPage(location.href)) {
+    const post = await extractFacebookPost(document, location.href)
+    // 不退回原生抽取：那會把整片動態牆與留言存成筆記
+    if (!post) throw new Error('找不到可擷取的 Facebook 貼文，請先選取文字，再以右鍵選單擷取選取內容')
+    const { contentMarkdown, ...metadata } = post
+    return { contentMarkdown, metadata: { ...metadata, domain: location.hostname } }
+  }
+
   if (isNotionUrl(location.href)) {
     // 退回原生抽取這件事交給 withNotionFallback 做成結構保證，不是靠這裡記得包 try/catch
     return withNotionFallback(parseNotionPage, async () => {
@@ -286,6 +295,19 @@ async function extractSelectors(message: Record<string, unknown>): Promise<Selec
   return { selectors, selectorsHtml }
 }
 
+async function selectionMetadata(selected: Node | null): Promise<ExtractedPageMetadata> {
+  if (!parseFacebookVideoUrl(location.href) && isFacebookPostPage(location.href)) {
+    // 作者與來源以選取位置所在的貼文為準，不是畫面中央那一篇；選取不在貼文內時只記頁面本身
+    return {
+      url: location.href,
+      title: document.title,
+      ...(await readSelectedPost(selected, location.href)),
+      domain: location.hostname,
+    }
+  }
+  return (await parsePage()).metadata
+}
+
 /**
  * 只擷取使用者在頁面上「選取的內容」，而非整頁。
  * 讀 window.getSelection() 取選取範圍的純文字當正文，metadata 沿用頁面本身
@@ -298,8 +320,7 @@ async function extractSelection(): Promise<ExtractedContent> {
   if (!text) {
     throw new Error('沒有選取任何內容，請先選取一段文字再擷取')
   }
-  const page = await parsePage()
-  return buildSelectionExtractedContent(text, page.metadata)
+  return buildSelectionExtractedContent(text, await selectionMetadata(selection?.anchorNode ?? null))
 }
 
 /**
