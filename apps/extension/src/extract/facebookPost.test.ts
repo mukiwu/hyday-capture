@@ -440,6 +440,7 @@ describe('extractFacebookPost', () => {
     ['時間之前標註朋友與地點', '和 <a href="/friend">朋友</a> 在 <a href="/pages/place/1">示範地點</a>', ''],
     ['時間之後有地點', '', '<a href="/pages/place/1">示範地點</a>'],
     ['追蹤連結之後標註朋友', '<a href="#">追蹤</a> 和 <a href="/friend">朋友</a>', ''],
+    ['時間與徽章以圖示顯示', '<a href="/verified"><svg><path></path></svg></a><a href="#"><svg><use></use></svg></a>', ''],
   ])('標頭的標註不影響貼文：%s', async (_, before, after) => {
     const html = post({ message: '<div dir="auto">貼文</div>' })
       .replace('</h3></div>', `</h3></div>${before}`)
