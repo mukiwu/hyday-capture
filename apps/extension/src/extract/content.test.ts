@@ -122,6 +122,17 @@ describe('打包後的 content script', () => {
       }
     })
 
+    it('改版後的頁面：上一則引用了回覆者的貼文時，仍不漏掉正在看的回覆', async () => {
+      const item = (author: string, id: string, text: string, quoted = '') =>
+        `<li><article><a href="/${author}">${author}</a><a href="/${author}/status/${id}">1 小時</a><div dir="auto" lang="zh">${text}</div>${quoted}</article></li>`
+      const quoted = '<div data-slot="embedded-tweet-frame"><a href="/visitor/status/9">舊貼文</a><div dir="auto" lang="zh">被引用的內容</div></div>'
+      const { contentMarkdown } = await capture(
+        'visitor/status/3',
+        `<ul>${item('demo', '1', '原貼文', quoted)}${item('visitor', '3', '正在看的回覆')}</ul>`,
+      )
+      expect(contentMarkdown).toContain('正在看的回覆')
+    })
+
     it('正在看的是一則回覆時，不漏掉那一則', async () => {
       const { contentMarkdown } = await capture('visitor/status/3', tweet('demo', '1', '原貼文'), tweet('visitor', '3', '正在看的回覆'))
       expect(contentMarkdown).toContain('正在看的回覆')
