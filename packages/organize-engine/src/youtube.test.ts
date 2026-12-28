@@ -84,22 +84,22 @@ describe('youtubeChapterOutline', () => {
     const transcript = [
       '## Transcript',
       '',
-      '### Introduction example',
+      '### 示範開場',
       '',
-      '**0:04** · This is a 3.',
+      '**0:04** · 第一句示範字幕。',
       '',
-      '**0:06** · It is sloppily written and rendered at an extremely low resolution.',
+      '**0:06** · 第二句示範字幕。',
       '',
-      '### Series preview',
+      '### 示範預告',
       '',
-      '**1:07** · Unless you have been living under a rock.',
+      '**1:07** · 第三句示範字幕。',
       '',
     ].join('\n')
 
     expect(youtubeChapterOutline(transcript, video)).toBe(
       [
-        '- [0:04](https://www.youtube.com/watch?v=aircAruvnKk&t=4) Introduction example',
-        '- [1:07](https://www.youtube.com/watch?v=aircAruvnKk&t=67) Series preview',
+        '- [0:04](https://www.youtube.com/watch?v=aircAruvnKk&t=4) 示範開場',
+        '- [1:07](https://www.youtube.com/watch?v=aircAruvnKk&t=67) 示範預告',
       ].join('\n'),
     )
   })
@@ -115,9 +115,9 @@ describe('youtubeChapterOutline', () => {
     const transcript = [
       '## Transcript',
       '',
-      '**0:04** · This is a 3.',
+      '**0:04** · 第一句示範字幕。',
       '',
-      '**0:06** · It is sloppily written.',
+      '**0:06** · 第二句示範字幕。',
       '',
     ].join('\n')
 

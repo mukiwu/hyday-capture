@@ -8,8 +8,8 @@ vi.mock('../fs/writeAssets', () => ({
   writeAssetIfAbsent: vi.fn(),
 }))
 
-const IMAGE_URL = 'https://cdnfile.sspai.com/2026/08/13/example.png?format=webp'
-const SOURCE_URL = 'https://sspai.com/post/113420'
+const IMAGE_URL = 'https://cdn.example.com/2026/08/13/example.png?format=webp'
+const SOURCE_URL = 'https://news.example.com/post/1'
 
 describe('localizeImages', () => {
   beforeEach(() => {

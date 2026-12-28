@@ -102,7 +102,7 @@ function lastPathSegment(url: string, depth = 0): string {
 export function assetFileName(url: string, contentType?: string): string | null {
   // 冒號是檔名的非法字元，一段路徑裡出現冒號，前面幾乎一定是命名空間不是名字：
   // Notion 的附件解到底是 attachment:<uuid>:01.滿版字卡(ch13).jpg，uuid 會把名字的
-  // 字元上限吃滿，落檔變成 attachment-2982633b-e0c1-…-xxxx.jpg，看不出是哪張（2026-09-06 實案）
+  // 字元上限吃滿，落檔變成 attachment-00000000-0000-…-xxxx.jpg，看不出是哪張（2026-09-06 實案）
   const last = lastPathSegment(url).split(':').pop() ?? ''
   const dot = last.lastIndexOf('.')
   const rawExt = dot > 0 ? last.slice(dot + 1).toLowerCase() : ''

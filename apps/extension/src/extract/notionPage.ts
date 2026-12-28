@@ -155,7 +155,7 @@ const ATTACHMENT_LINK =
  * 拆掉指向 attachment: 內部協定的連結，只留連結文字。
  *
  * Notion 的音檔 block 複製出來是一條這種連結，轉成 Markdown 後落進筆記變成
- * [1.發刊詞.mp3](attachment:…)，在 Hyday 裡點不開（2026-09-06 實案）。Hyday 的資產
+ * [1.示範音檔.mp3](attachment:…)，在 Hyday 裡點不開（2026-09-06 實案）。Hyday 的資產
  * 白名單只收圖片，就算下載了也吃不下，所以不試著抓，把檔名留成文字最誠實。
  * 圖片走的是 attachment: 的 img src，由 resolveAttachmentImages 負責，這支只管 <a>。
  */
