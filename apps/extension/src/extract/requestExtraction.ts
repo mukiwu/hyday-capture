@@ -81,22 +81,34 @@ function withTimeout<T>(
   })
 }
 
-/** 已經載入過就直接送出，沒有人接收時才載入擷取程式再送一次 */
-async function sendToPage(tabId: number, message: ExtractMessage): Promise<ExtractResponse> {
+export function pageNotAllowed(): ExtractionError {
+  return new ExtractionError(
+    'PAGE_NOT_ALLOWED',
+    '無法擷取這個頁面，瀏覽器設定頁、線上應用程式商店與未允許存取的網站都不支援',
+  )
+}
+
+/** 已經載入過就直接送出，沒有人接收時才載入擷取程式再送一次。停止後不再繼續讀取頁面 */
+async function sendToPage(tabId: number, message: ExtractMessage, signal: AbortSignal): Promise<ExtractResponse> {
   try {
     return await chrome.tabs.sendMessage(tabId, message)
   } catch (err) {
     if (!/Receiving end does not exist/.test(String(err))) throw err
   }
+  // 沒有存取權時讀不到網址，此時載入程式會一直等待使用者授權
+  if (!(await chrome.tabs.get(tabId)).url) throw pageNotAllowed()
+  signal.throwIfAborted()
   try {
     await chrome.scripting.executeScript({ target: { tabId }, files: [CONTENT_SCRIPT_FILE] })
   } catch (err) {
     console.warn('[hyday-capture] 無法在這個頁面載入擷取程式', err)
-    throw new ExtractionError(
-      'PAGE_NOT_ALLOWED',
-      '無法擷取這個頁面，瀏覽器設定頁、線上應用程式商店與未允許存取的網站都不支援',
-    )
+    if (/cannot access|cannot be scripted/i.test(String(err))) throw pageNotAllowed()
+    if (/error page/i.test(String(err))) {
+      throw new ExtractionError('PAGE_DISCONNECTED', '頁面沒有成功載入，請確認網址與網路連線後再擷取')
+    }
+    throw err
   }
+  signal.throwIfAborted()
   return chrome.tabs.sendMessage(tabId, message)
 }
 
@@ -110,10 +122,11 @@ export async function requestExtraction(
   const message: ExtractMessage = opts?.selectionOnly
     ? { type: 'HYDAY_EXTRACT_SELECTION' }
     : { type: 'HYDAY_EXTRACT' }
+  const finished = new AbortController()
   let response: ExtractResponse
   try {
     response = await withTimeout(
-      sendToPage(tabId, message),
+      sendToPage(tabId, message, finished.signal),
       opts?.timeoutMs ?? EXTRACTION_TIMEOUT_MS,
       () =>
         new ExtractionError(
@@ -127,6 +140,8 @@ export async function requestExtraction(
     if (err instanceof ExtractionError) throw err
     // 擷取途中換頁或關閉分頁，連線會中斷
     throw new ExtractionError('PAGE_DISCONNECTED', '擷取途中頁面已變更，請等頁面載入完成後再擷取')
+  } finally {
+    finished.abort()
   }
   if (!response?.ok) {
     throw new ExtractionError('EXTRACT_FAILED', response?.error ?? '抽取內容失敗')

@@ -11,7 +11,7 @@ import {
   writeClippingToVault,
   type WriteResult,
 } from '../fs/writeNote'
-import { requestExtraction } from '../extract/requestExtraction'
+import { pageNotAllowed, requestExtraction } from '../extract/requestExtraction'
 import { UNSUPPORTED_COLLECTION } from '../extract/youtubeCollection'
 import { localizeImages } from './localizeImages'
 import { fetchImageDirect, type ImageFetcher } from '../net/imageFetch'
@@ -44,12 +44,12 @@ export class CaptureError extends Error {
   }
 }
 
-async function getActiveTab(): Promise<{ id: number; url: string }> {
+async function getActiveTab(): Promise<{ id: number }> {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
-  if (!tab || tab.id === undefined || !tab.url) {
+  if (tab?.id === undefined) {
     throw new CaptureError('NO_ACTIVE_TAB', '找不到可擷取的分頁')
   }
-  return { id: tab.id, url: tab.url }
+  return { id: tab.id }
 }
 
 /** 取回已選的 vault 資料夾 handle，沒選過就丟 NO_OUTPUT_DIR */
@@ -187,7 +187,7 @@ function waitForTabComplete(tabId: number, timeoutMs = 15000): Promise<void> {
   })
 }
 
-/** 分頁載入後可能還會轉址，連線中斷或內容不同時重試幾次 */
+/** 分頁載入後可能還會轉址，失敗時重試幾次 */
 async function requestExtractionWithRetry(
   tabId: number,
   opts?: { selectionOnly?: boolean },
@@ -210,6 +210,10 @@ async function extractFromLink(linkUrl: string): Promise<ExtractedContent> {
   // 頻道直播的連結可能會轉到單支影片，等分頁載入後由頁面端判斷；播放清單不會，不必開分頁
   if (youtubeCollectionKind(linkUrl) === 'playlist') {
     throw new CaptureError('UNSUPPORTED_PAGE', UNSUPPORTED_COLLECTION.playlist)
+  }
+  // 沒有存取權的分頁讀不到載入狀態，會等到逾時
+  if (!/^https?:/.test(linkUrl) || !(await chrome.permissions.contains({ origins: [`${new URL(linkUrl).origin}/*`] }))) {
+    throw pageNotAllowed()
   }
   const tab = await chrome.tabs.create({ url: linkUrl, active: false })
   const tabId = tab.id

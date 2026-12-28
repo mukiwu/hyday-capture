@@ -32,7 +32,8 @@ const articleHtml = `<html><head><title>示範文章</title></head><body><articl
   <iframe src="https://www.youtube.com/embed/videoseries?list=PLdemo"></iframe><p id="text">中段文字</p>${paragraph}</article></body></html>`
 
 let html: string
-let restricted: boolean
+/** 'noAccess' 或載入擷取程式時的錯誤訊息 */
+let restricted: string | undefined
 let injections: number
 /** 右鍵擷取連結時，分頁載入後轉到的網址 */
 let redirect: string | undefined
@@ -70,6 +71,8 @@ function installChrome(activeUrl: string): void {
     return new Response('', { status: 500 })
   })
   const tabs = new Map([[1, activeUrl]])
+  // 沒有 tabs 權限，沒有存取權的分頁只看得到編號
+  const visibleUrl = (id: number) => (restricted === 'noAccess' ? undefined : tabs.get(id))
   const injected = new Set<number>()
   const event = (key?: 'menu' | 'command') => ({
     addListener: (fn: Listener) => key && (on[key] = fn),
@@ -91,19 +94,20 @@ function installChrome(activeUrl: string): void {
     scripting: {
       executeScript: async ({ target, files }: { target: { tabId: number }; files: string[] }) => {
         expect(files).toEqual([CONTENT_SCRIPT_FILE])
-        if (restricted) throw new Error('Cannot access a chrome:// URL')
+        if (restricted) throw new Error(restricted)
         injected.add(target.tabId)
         injections += 1
       },
     },
+    permissions: { contains: async () => restricted !== 'noAccess' },
     tabs: {
-      query: async () => [{ id: 1, url: activeUrl }],
+      query: async () => [{ id: 1, url: visibleUrl(1) }],
       create: async ({ url }: { url: string }) => {
         openedTabs.push(url)
         tabs.set(2, redirect ?? url)
         return { id: 2 }
       },
-      get: async (id: number) => ({ status: 'complete', url: tabs.get(id) }),
+      get: async (id: number) => ({ status: 'complete', url: visibleUrl(id) }),
       remove: async () => {},
       onUpdated: event(),
       // 頁面上平常沒有擷取程式，注入之後才收得到訊息
@@ -174,7 +178,7 @@ beforeEach(() => {
   vi.resetModules()
   vi.spyOn(console, 'error').mockImplementation(() => {})
   html = youtubeHtml
-  restricted = false
+  restricted = undefined
   injections = 0
   redirect = undefined
   files = new Map()
@@ -226,19 +230,35 @@ it('文章內嵌播放清單時照常存成筆記，不計入未能保存的圖�
   expect(fetched).toEqual([])
 })
 
-it('瀏覽器不允許擷取的頁面，說明原因且不寫筆記', async () => {
-  restricted = true
-  expect(await entries['快捷鍵']!('chrome://settings/')).toBe(
-    '無法擷取這個頁面，瀏覽器設定頁、線上應用程式商店與未允許存取的網站都不支援',
-  )
+const NOT_ALLOWED = '無法擷取這個頁面，瀏覽器設定頁、線上應用程式商店與未允許存取的網站都不支援'
+
+it.each(Object.entries(entries))('從%s擷取沒有存取權的頁面時，說明原因且不載入程式', async (_name, capture) => {
+  restricted = 'noAccess'
+  expect(await capture('https://example.com/post')).toContain(NOT_ALLOWED)
+  expect([injections, files.size, openedTabs]).toEqual([0, 0, []])
+})
+
+it.each([
+  ['The extensions gallery cannot be scripted.', NOT_ALLOWED],
+  ['Frame with ID 0 is showing error page', '頁面沒有成功載入，請確認網址與網路連線後再擷取'],
+  ['The tab was closed.', '擷取途中頁面已變更，請等頁面載入完成後再擷取'],
+])('無法載入擷取程式時依原因說明：%s', async (error, message) => {
+  restricted = error
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  expect(await entries['快捷鍵']!('https://example.com/post')).toBe(message)
   expect(files.size).toBe(0)
+})
+
+it('右鍵擷取信箱這類不是網頁的連結時，立即說明不支援', async () => {
+  expect(await entries['右鍵擷取連結']!('mailto:demo@example.com')).toBe(NOT_ALLOWED)
+  expect(openedTabs).toEqual([])
 })
 
 it('同一個分頁再次擷取時不重複載入擷取程式', async () => {
   await entries['快捷鍵']!(VIDEO_IN_LIST)
   session = {}
   on.command(CAPTURE_PAGE_COMMAND as never, { id: 1 } as never)
-  await backgroundResult()
+  expect(await backgroundResult()).toMatchObject({ state: 'done' })
   expect(files.size).toBe(1)
   expect(injections).toBe(1)
 })

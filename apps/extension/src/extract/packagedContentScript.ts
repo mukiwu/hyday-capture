@@ -48,6 +48,8 @@ export async function extractFromPage(
     html: string
     fetch: Fetch
     message?: ExtractMessage
+    /** 載入擷取程式的次數，頁面載入中連按時會超過一次 */
+    loads?: number
     prepare?: (window: Window) => void
     /** 擷取結束、頁面關閉之前執行，用來檢查頁面有沒有還原 */
     inspect?: (window: Window) => void
@@ -75,11 +77,19 @@ export async function extractFromPage(
   }
   stub('fetch', page.fetch)
   stub('chrome', {
-    runtime: { onMessage: { addListener: (fn: Listener) => (listener = fn) } },
+    runtime: {
+      onMessage: {
+        hasListeners: () => listener !== undefined,
+        addListener: (fn: Listener) => {
+          if (listener) throw new Error('重複註冊訊息 listener')
+          listener = fn
+        },
+      },
+    },
   })
   try {
     // 和瀏覽器載入單一檔案的方式相同，以一般 script 執行
-    new Function(packaged.code)()
+    for (let i = 0; i < (page.loads ?? 1); i++) new Function(packaged.code)()
     const response = await new Promise<ExtractResponse>((resolve, reject) => {
       if (!listener) return reject(new Error('content script 沒有註冊訊息 listener'))
       listener(page.message ?? { type: 'HYDAY_EXTRACT' }, undefined, resolve)
