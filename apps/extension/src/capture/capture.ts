@@ -257,7 +257,7 @@ async function extractFromLink(linkUrl: string): Promise<ExtractedContent> {
     throw new CaptureError('UNSUPPORTED_PAGE', UNSUPPORTED_COLLECTION.playlist)
   }
   // 沒有存取權的分頁讀不到載入狀態，會等到逾時
-  if (!/^https?:/.test(linkUrl) || !(await chrome.permissions.contains({ origins: [`${new URL(linkUrl).origin}/*`] }))) {
+  if (!/^https?:/.test(linkUrl) || !URL.canParse(linkUrl) || !(await chrome.permissions.contains({ origins: [`${new URL(linkUrl).origin}/*`] }))) {
     throw pageNotAllowed()
   }
   const tab = await chrome.tabs.create({ url: linkUrl, active: false })

@@ -1,3 +1,4 @@
+import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build, type InlineConfig, type Plugin } from 'vite'
 import { CONTENT_SCRIPT_FILE } from './src/extract/contentScriptFile'
@@ -31,7 +32,7 @@ export function contentScript(): Plugin {
     name: 'hyday-content-script',
     configResolved(resolved) {
       building = resolved.command === 'build'
-      outDir = fileURLToPath(new URL(resolved.build.outDir, `file://${resolved.root}/`))
+      outDir = resolve(resolved.root, resolved.build.outDir)
     },
     async closeBundle() {
       if (building) await build(config())

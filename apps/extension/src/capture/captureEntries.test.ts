@@ -319,6 +319,8 @@ it('連結頁面一直讀不到文字時，等 8 秒後仍繼續擷取', async (
 
 it('右鍵擷取信箱這類不是網頁的連結時，立即說明不支援', async () => {
   expect(await entries['右鍵擷取連結']!('mailto:demo@example.com')).toBe(NOT_ALLOWED)
+  session = {}
+  expect(await entries['右鍵擷取連結']!('https://')).toBe(NOT_ALLOWED)
   expect(openedTabs).toEqual([])
 })
 
