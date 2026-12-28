@@ -226,6 +226,120 @@ describe('打包後的 content script', () => {
     expect(response.data.contentMarkdown).not.toMatch(/youtube|!\[|<iframe/)
   })
 
+  describe('頁面上有使用者可以編輯的內容', () => {
+    const TEXT = '第一行\n\n第二行<br>第三行<img src="https://example.com/a.png" srcset="https://example.com/a.png 1x">'
+    const LAZY = '<p><img alt="圖" src="data:image/gif;base64,R0lGOD"><noscript><img alt="圖" src="https://example.com/a.png"></noscript></p>'
+    const PRE = 'style="white-space: pre-wrap;"'
+    const paragraph = '<p>這是示範文章的段落，用來讓擷取器判斷正文範圍，內容足夠長才會被當成文章。</p>'.repeat(6)
+
+    it.each([
+      ['contenteditable', `<div id="editor" contenteditable="true" ${PRE}>${TEXT}${LAZY}</div>`],
+      ['空的 contenteditable', `<div id="editor" contenteditable ${PRE}>${TEXT}</div>`],
+      ['plaintext-only', `<div id="editor" contenteditable="plaintext-only" ${PRE}>${TEXT}</div>`],
+      ['編輯器裡不可編輯的部分', `<div id="editor" contenteditable="true"><div contenteditable="false" ${PRE}>${TEXT}</div></div>`],
+      ['textarea', `<textarea id="editor" ${PRE}>第一行\n\n第二行</textarea>`],
+      ['role=textbox', `<div id="editor" role="textbox" ${PRE}>${TEXT}</div>`],
+      ['designMode', `<div id="editor" ${PRE}>${TEXT}</div>`],
+      [
+        '編輯器本身就是貼文',
+        `<article id="editor" contenteditable="true" ${PRE}><a href="/post">1 分鐘</a>${TEXT}${'夠長的貼文內容。'.repeat(20)}</article>`,
+      ],
+    ])('%s：擷取整頁或選取內容時完全不改動', async (name, editor) => {
+      for (const type of ['HYDAY_EXTRACT', 'HYDAY_EXTRACT_SELECTION'] as const) {
+        const changes: string[] = []
+        const response = await extractFromPage(packaged, {
+          url: 'https://example.com/post',
+          html: `<html><head><title>示範文章</title></head><body><main><div id="text">${paragraph}</div>${editor}</main></body></html>`,
+          fetch: async () => new Response(''),
+          message: { type },
+          prepare: (window) => {
+            if (name === 'designMode') Object.assign(window.document, { designMode: 'on' })
+            new window.MutationObserver((records) => {
+              for (const record of records) changes.push(`${record.type} ${record.attributeName ?? ''}`)
+            }).observe(window.document.getElementById('editor')!, {
+              subtree: true,
+              childList: true,
+              characterData: true,
+              attributes: true,
+            })
+            window.getSelection()!.selectAllChildren(window.document.getElementById('text')!)
+          },
+        })
+        expect(response.ok).toBe(true)
+        expect(changes, type).toEqual([])
+      }
+    })
+
+    it.each([
+      ['編輯器在文章裡', (editor: string) => `<article>${editor}</article>`],
+      ['文章在編輯器裡', (editor: string) => `<div contenteditable="true"><article>${editor.replace(' contenteditable="true"', '')}</article></div>`],
+    ])('Medium 的草稿完全不改動：%s', async (_name, wrap) => {
+      const draft = '<div contenteditable="true"><p>Share</p><p>Dec 28, 2026</p><div><a href="https://medium.com/plans">方案</a></div><p>草稿內容</p></div>'
+      const body = `<main>${wrap(draft)}${paragraph}</main>`
+      const changes: string[] = []
+      const response = await extractFromPage(packaged, {
+        url: 'https://medium.com/p/demo/edit',
+        html: `<html><head><title>草稿</title><meta property="og:site_name" content="Medium"></head><body>${body}</body></html>`,
+        fetch: async () => new Response(''),
+        prepare: (window) => {
+          const editor = window.document.querySelector('[contenteditable]')!
+          new window.MutationObserver(() => changes.push(editor.innerHTML)).observe(editor, {
+            subtree: true,
+            childList: true,
+            characterData: true,
+            attributes: true,
+          })
+        },
+      })
+      expect(response.ok).toBe(true)
+      expect(changes).toEqual([])
+    })
+
+    it('一般 Medium 文章仍由專用擷取器處理，即使別的區塊有留言框', async () => {
+      const response = await extractFromPage(packaged, {
+        url: 'https://medium.com/@demo/post-1',
+        html: `<html><head><title>網頁標題 | Medium</title><meta property="og:site_name" content="Medium"></head><body>
+          <article><h1 data-testid="storyTitle">文章標題</h1><a data-testid="authorName">示範作者</a><p>Listen</p>${paragraph}</article>
+          <article><textarea></textarea></article></body></html>`,
+        fetch: async () => new Response(''),
+      })
+      expect(response).toMatchObject({ ok: true, data: { title: '文章標題', author: '示範作者' } })
+      expect(JSON.stringify(response)).not.toContain('Listen')
+    })
+
+    it('一般文章的延遲載入圖片仍換成真正的網址', async () => {
+      const response = await extractFromPage(packaged, {
+        url: 'https://example.com/post',
+        html: `<html><head><title>示範文章</title></head><body><article>${paragraph}${LAZY}${paragraph}</article></body></html>`,
+        fetch: async () => new Response(''),
+      })
+      expect(response).toMatchObject({
+        ok: true,
+        data: { contentMarkdown: expect.stringContaining('![圖](https://example.com/a.png)') },
+      })
+    })
+
+    it.each(['contenteditable="false"', 'aria-readonly="true"'])('唯讀的 role=textbox（%s）不是編輯器，分段照常', async (readonly) => {
+      const response = await extractFromPage(packaged, {
+        url: 'https://example.com/post',
+        html: `<html><head><title>示範文章</title></head><body><article>${paragraph}
+          <div role="textbox" ${readonly} ${PRE}>甲段\n\n乙段</div></article></body></html>`,
+        fetch: async () => new Response(''),
+      })
+      expect(response).toMatchObject({ ok: true, data: { contentMarkdown: expect.stringContaining('甲段\n\n乙段') } })
+    })
+
+    it('一般內容的分段不受影響', async () => {
+      const response = await extractFromPage(packaged, {
+        url: 'https://example.com/post',
+        html: `<html><head><title>示範文章</title></head><body><article>${paragraph}<div ${PRE}>甲段\n\n乙段</div><p>丙<br>丁</p></article>
+          <div contenteditable="true" ${PRE}>草稿一\n\n草稿二</div></body></html>`,
+        fetch: async () => new Response(''),
+      })
+      expect(response).toMatchObject({ ok: true, data: { contentMarkdown: expect.stringMatching(/甲段\n\n乙段\n\n丙\n\n丁/) } })
+    })
+  })
+
   it('文章裡有網址無效的嵌入時，照常擷取文章', async () => {
     const paragraph = '<p>這是示範文章的段落，用來讓擷取器判斷正文範圍，內容足夠長才會被當成文章。</p>'.repeat(6)
     const response = await extractFromPage(packaged, {
@@ -275,8 +389,8 @@ describe('打包後的 content script', () => {
     })
 
     it('沒有副標題、頁面說明是節目說明的開頭時不重複存', async () => {
-      const { contentMarkdown } = await capture('<p>本集說明，後面還有字</p>', { subtitle: '本集說明…' })
-      expect(contentMarkdown).toBe(`本集說明，後面還有字\n\n${LISTEN}`)
+      const { contentMarkdown } = await capture('<p>本集<br>說明，後面還有字</p>', { subtitle: '本集 說明…' })
+      expect(contentMarkdown).toBe(`本集\n\n說明，後面還有字\n\n${LISTEN}`)
     })
 
     it('隱藏的文字不存，副標題的特殊字元照原文顯示', async () => {
@@ -432,7 +546,7 @@ describe('打包後的 content script', () => {
           '<img src="https://example.com/a.png" alt="圖](x) [y"></div>',
         all,
       )
-      expect(markdown).toContain('&#60;img src=x onerror=run()> &#38;lt;img src=y&#38;gt; A&B')
+      expect(markdown).toContain('&#60;img src=x onerror=run()> &#38;lt;img src=y&#38;gt; A&#38;B')
       expect(markdown).not.toMatch(/<img|<iframe|javascript:/)
       expect(markdown).toContain('![圖 (x) y](https://example.com/a.png)')
     })
@@ -472,6 +586,39 @@ describe('打包後的 content script', () => {
       expect(await select(`<p id="pick">面積 ${katex} 平方</p>`, all)).toMatch(/^面積 \$a\^2\$ ?平方$/)
     })
 
+    it('從數學式中間開始選取時保留整條公式，沒有原始寫法時保留文字', async () => {
+      const katex = (inner: string) => `<span class="katex">${inner}<span class="katex-html"><span>E</span>=mc</span></span>`
+      const source = '<span class="katex-mathml"><math><semantics><mrow><mi>E</mi></mrow><annotation encoding="application/x-tex">E&lt;img</annotation></semantics></math></span>'
+      const from = (window: Window) => {
+        const range = window.document.createRange()
+        range.setStart(window.document.querySelector('.katex-html')!.lastChild!, 1)
+        range.setEnd(window.document.getElementById('p')!.lastChild!, 4)
+        window.getSelection()!.addRange(range)
+      }
+      expect(await select(`<p id="p">前面 ${katex(source)} 是方程式</p>`, from)).toMatch(/^\$E\\lt img\$ 是方程$/)
+      expect(await select(`<p id="p">前面 ${katex('')} 是方程式</p>`, from)).toMatch(/mc 是方程$/)
+    })
+
+    it('以表格排版行號的程式碼存成程式碼區塊', async () => {
+      const code = '```\nif (a) {\n  b()\n}\n```'
+      const gist = ['if (a) {', '  b()', '}']
+        .map((line, i) => `<tr><td data-line-number="${i + 1}"></td><td style="white-space: pre;">${line}</td></tr>`)
+        .join('')
+      expect(await select(`<div id="pick"><table><tbody>${gist}</tbody></table></div>`, all)).toBe(code)
+      const hexo = '<tr><td class="gutter"><pre>1<br>2<br>3</pre></td><td class="code"><pre><span>if (a) {</span><br><span>  b()</span><br><span>}</span></pre></td></tr>'
+      expect(await select(`<div id="pick"><table><tbody>${hexo}</tbody></table></div>`, all)).toBe(code)
+      const data = '<tr><td>1</td><td>甲</td></tr><tr><td>2</td><td>乙</td></tr>'
+      expect(await select(`<div id="pick"><table><tbody>${data}</tbody></table></div>`, all)).toContain('| 1 | 甲 |')
+    })
+
+    it('圖片網址不會結束圖片語法，沒有網址的影片不留空標籤', async () => {
+      const markdown = await select(
+        '<div id="pick">字<img src="https://example.com/a(1).png)[x](javascript:run()" alt="圖"><img src="data:image/png,x) y" alt="假圖"><video src="blob:https://example.com/1"></video></div>',
+        all,
+      )
+      expect(markdown).toBe('字![圖](https://example.com/a%281%29.png%29%5Bx%5D%28javascript:run%28%29)')
+    })
+
     it('擷取時不改動頁面上可編輯的內容', async () => {
       const seen = new Set<string>()
       await select(
@@ -479,7 +626,7 @@ describe('打包後的 content script', () => {
         (window) => {
           const editor = window.document.getElementById('editor')!
           new window.MutationObserver(() => seen.add(editor.innerHTML)).observe(editor, {
-            childList: true, characterData: true, subtree: true,
+            childList: true, characterData: true, subtree: true, attributes: true,
           })
           all(window)
         },
