@@ -242,9 +242,9 @@ describe('打包後的 content script', () => {
     const paragraph = '<p>這是示範電子報的段落，用來讓擷取器判斷正文範圍，內容足夠長才會被當成文章。</p>'.repeat(6)
     const PAYWALL = `<div class="paywall" data-testid="paywall"><h2>This post is for paid subscribers</h2>
       <a href="/subscribe">Subscribe</a><a href="/signin">Sign in</a></div>`
-    const capture = async (body: string, { after = '', head = '' } = {}) => {
+    const capture = async (body: string, { after = '', head = '', query = '' } = {}) => {
       const response = await extractFromPage(packaged, {
-        url: 'https://letter.example.com/p/demo',
+        url: `https://letter.example.com/p/demo${query}`,
         html: `<html><head><title>示範電子報</title><meta name="author" content="示範作者">${head}</head><body>
           <nav>首頁 封存 關於</nav><article><h1 class="post-title">示範電子報</h1><h3 class="subtitle">示範副標題</h3>
           <div class="available-content"><div class="body markup" dir="auto">${body}</div></div>${after}</article>
@@ -264,7 +264,41 @@ describe('打包後的 content script', () => {
 
     it('預覽只有一句話時不混入頁首與頁尾', async () => {
       const { contentMarkdown } = await capture('<p>只有一句預覽</p>', { after: PAYWALL })
-      expect(contentMarkdown).toBe('只有一句預覽\n\n> 這是付費文章，內容只到付費牆為止')
+      expect(contentMarkdown).toBe('### 示範副標題\n\n只有一句預覽\n\n> 這是付費文章，內容只到付費牆為止')
+    })
+
+    it('不論預覽多長，都不存付費牆、隱藏的文字與結構化資料裡的全文', async () => {
+      const full = `隱藏的全文${'，付費才看得到'.repeat(300)}`
+      const words = '<p>International subscribers frequently appreciate extraordinarily comprehensive technological documentation.</p>'
+      for (const preview of ['<p>一句</p>', words.repeat(12), paragraph.repeat(6)]) {
+        const { contentMarkdown } = await capture(`${preview}<p style="visibility:hidden">${full}</p><div style="display:none"><p>${full}</p></div>`, {
+          after: `${PAYWALL}<div hidden>${full}</div>`,
+          head: `<script type="application/ld+json">${JSON.stringify({ '@type': 'Article', articleBody: full })}</script>`,
+        })
+        expect(contentMarkdown).not.toMatch(/隱藏的全文|paid subscribers|Subscribe|Privacy/)
+      }
+    })
+
+    it('預覽只有圖片或影片時仍算有預覽', async () => {
+      for (const [html, expected] of [
+        ['<img src="https://cdn.example.com/1.jpg" alt="圖">', '![圖](https://cdn.example.com/1.jpg)'],
+        [`<iframe src="https://www.youtube.com/embed/${VIDEO_ID}"></iframe>`, `https://www.youtube.com/watch?v=${VIDEO_ID}`],
+      ] as const) {
+        const { contentMarkdown } = await capture(html, { after: PAYWALL })
+        expect(contentMarkdown).toBe(`### 示範副標題\n\n${expected}\n\n> 這是付費文章，內容只到付費牆為止`)
+      }
+    })
+
+    it('頁面提供的網址不會變成圖片、程式碼或帶追蹤參數', async () => {
+      const { contentMarkdown } = await capture('', { after: PAYWALL, query: '?utm_source=mail&x=![a](https://evil.example/x.png)' })
+      expect(contentMarkdown).toBe('https://letter.example.com/p/demo\n\n> 這是付費文章，頁面沒有提供預覽內容')
+      for (const player of ['javascript:alert(1)', 'x:a)<img src=x>', 'https://letter.example.com/a)![b](c']) {
+        const data = await capture(paragraph, {
+          head: `<meta name="twitter:player" content="${player.replace(/</g, '&lt;')}">`,
+          after: '<audio data-testid="audio-element"></audio>',
+        })
+        expect(data.contentMarkdown).toMatch(/\n\n\[收聽音訊\]\(https:\/\/letter\.example\.com\/[^()<\s]+\)$/)
+      }
     })
 
     it('沒有預覽時只留連結與說明，標題與作者照常保留', async () => {
@@ -274,6 +308,17 @@ describe('打包後的 content script', () => {
         author: '示範作者',
         contentMarkdown: 'https://letter.example.com/p/demo\n\n> 這是付費文章，頁面沒有提供預覽內容',
       })
+    })
+
+    it('Podcast 的說明很短時不混入留言，付費時連結與註明都有', async () => {
+      const comments = `<div class="comments">${'<p>讀者的留言，內容比節目說明還要長很多。</p>'.repeat(10)}</div>`
+      const audio = '<audio data-testid="audio-element"></audio>'
+      const free = await capture('<p>本集說明</p>', { after: audio + comments })
+      expect(free.contentMarkdown).toBe(
+        '### 示範副標題\n\n本集說明\n\n[收聽音訊](https://letter.example.com/p/demo)',
+      )
+      const paid = await capture('<p>本集說明</p>', { after: audio + PAYWALL + comments })
+      expect(paid.contentMarkdown).toBe(`${free.contentMarkdown}\n\n> 這是付費文章，內容只到付費牆為止`)
     })
 
     it('Podcast 補上音訊頁面連結', async () => {
