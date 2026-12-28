@@ -111,6 +111,8 @@ function installChrome(activeUrl: string): void {
           prepare: (window) => {
             const text = window.document.getElementById('text')
             if (text) window.getSelection()!.selectAllChildren(text)
+            // happy-dom 不排版，讓貼文涵蓋整個畫面
+            window.Element.prototype.getBoundingClientRect = () => ({ top: 0, bottom: 768, width: 500 }) as never
           },
         }),
     },
@@ -223,7 +225,7 @@ it('右鍵擷取播放清單連結時不另開分頁', async () => {
 })
 
 describe('Facebook 粉絲專頁的擷取結果顯示存入哪位作者的貼文', () => {
-  const notice = '已存入貼文，作者：示範作者'
+  const notice = '已存入畫面中央的貼文，作者：示範作者'
   beforeEach(() => {
     html = facebookHtml
   })

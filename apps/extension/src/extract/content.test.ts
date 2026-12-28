@@ -243,7 +243,7 @@ describe('打包後的 content script', () => {
     })
     expect(response).toEqual({
       ok: false,
-      error: '找不到可擷取的 Facebook 貼文，請先選取文字，再以右鍵選單擷取選取內容',
+      error: '找不到可擷取的 Facebook 貼文，請將貼文捲動到畫面中央，或先選取文字，再以右鍵選單擷取選取內容',
     })
   })
 

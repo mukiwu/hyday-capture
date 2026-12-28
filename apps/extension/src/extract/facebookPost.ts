@@ -21,7 +21,7 @@ const MESSAGE = '[data-ad-rendering-role="story_message"], [data-ad-preview="mes
 const AUTHOR = '[data-ad-rendering-role="profile_name"]'
 const GROUP_PATH = /^\/groups\/[^/]+\/?$/
 const GROUP_MEMBER_PATH = /^\/groups\/[^/]+\/user\//
-const SEE_MORE = /^(查看更多|顯示更多|展开|See more|もっと見る|더 보기)$/i
+const SEE_MORE = /^(查看更多|顯示更多|展开|See more|もっと見る|더 보기|Ver más|Ver mais|Voir plus|Mehr ansehen|Mehr anzeigen|Altro\.\.\.|Altro|Xem thêm|ดูเพิ่มเติม|Lihat selengkapnya)$/i
 const EXPAND_TIMEOUT_MS = 1_500
 /** 原始寬度小於這個值的是頭像與表情 */
 const MIN_IMAGE_WIDTH = 200
@@ -41,6 +41,15 @@ export type FacebookPost = {
 export function isFacebookPostPage(url: string): boolean {
   const { hostname, pathname } = new URL(url)
   return HOST.test(hostname) && !NON_POST_SECTIONS.has(pathname.split('/')[1] ?? '')
+}
+
+/**
+ * 沒有指定某一篇的頁面：首頁、粉絲專頁與社團。照片、限時動態與讀不出編號的單篇網址
+ * 指向特定內容，畫面中央那篇不一定是它，不可以當成動態牆
+ */
+function isFeed(url: string): boolean {
+  const { pathname } = new URL(url)
+  return !/(^|\/)(posts|permalink|photos?|photo\.php|permalink\.php|story\.php|share|stories|videos)(\/|$)/.test(pathname)
 }
 
 type Permalink = { id: string; url: string }
@@ -85,10 +94,10 @@ function messagesIn(article: Element): HTMLElement[] {
   return marked.filter((el) => !marked.some((other) => other !== el && other.contains(el)))
 }
 
-/** 還沒載入網址的連結沒有 href 或是 `#`，解析後會變成目前網址，不能拿來比對 */
+/** 還沒載入網址的連結沒有 href、是 `#` 或只有參數，解析後會變成目前網址，不能拿來比對 */
 function loadedHref(a: HTMLAnchorElement): string | undefined {
   const raw = a.getAttribute('href')
-  return raw && !raw.startsWith('#') ? a.href : undefined
+  return raw && !/^[#?]/.test(raw) ? a.href : undefined
 }
 
 function pathOf(a: HTMLAnchorElement | null | undefined): string {
@@ -130,26 +139,30 @@ function videoIn(article: Element): string | undefined {
     .find(Boolean)
 }
 
+/** 隱藏的元素沒有排版位置；切換頁面後，前一頁可能隱藏但仍留著 */
+function isShown(el: Element): boolean {
+  return el.getClientRects().length > 0
+}
+
 /** 彈出視窗擋住頁面時只在裡面找，內容還沒載入也不退回背景的貼文；後開的在後面，疊在最上層 */
 function openModal(document: Document): Element | undefined {
-  return Array.from(document.querySelectorAll('[role="dialog"][aria-modal="true"]')).pop()
+  return Array.from(document.querySelectorAll('[role="dialog"][aria-modal="true"]')).filter(isShown).pop()
 }
 
 /** 最外層的 article 才是貼文，包在裡面的是留言 */
 function postsIn(scope: Element): HTMLElement[] {
   return Array.from(scope.querySelectorAll<HTMLElement>(ARTICLE)).filter(
-    (el) => !el.parentElement?.closest(ARTICLE) && el.textContent?.trim(),
+    (el) => !el.parentElement?.closest(ARTICLE) && isShown(el),
   )
 }
 
-function distanceFromCenter(el: Element, center: number): number {
-  const { top, bottom } = el.getBoundingClientRect()
-  return top <= center && bottom >= center ? 0 : Math.min(Math.abs(top - center), Math.abs(bottom - center))
-}
-
-function closestToCenter(posts: HTMLElement[], document: Document): HTMLElement | undefined {
+/** 涵蓋畫面中央的那一篇。中央不是貼文時不改存附近的貼文 */
+function postAtCenter(posts: HTMLElement[], document: Document): HTMLElement | undefined {
   const center = (document.defaultView?.innerHeight ?? 0) / 2
-  return posts.sort((a, b) => distanceFromCenter(a, center) - distanceFromCenter(b, center))[0]
+  return posts.find((post) => {
+    const { top, bottom } = post.getBoundingClientRect()
+    return top <= center && bottom >= center
+  })
 }
 
 /** 只點內文裡的查看更多；點擊只展開文字，不會送出任何內容。回傳內文是否已完整展開 */
@@ -268,23 +281,22 @@ async function messageMarkdown(message: HTMLElement, pageUrl: string): Promise<s
   return applyParagraphBreaks(toMarkdown(html, pageUrl)).replace(/^(\s*)#/gm, '$1\\#')
 }
 
-/** 選取範圍裡有文字的部分各在哪一篇貼文或留言，不在貼文裡的記 null */
-function selectedArticles(range: Range): Set<HTMLElement | null> {
-  const articles = new Set<HTMLElement | null>()
+/** 選取範圍裡看得見的文字所在的元素 */
+function selectedElements(range: Range): Element[] {
+  const elements = new Set<Element>()
   const root = range.commonAncestorContainer
   const add = (node: Node) => {
     if (!range.intersectsNode(node)) return
     // 三擊選取的終點常落在下一個元素的開頭，實際沒有選到那裡的文字
     const start = node === range.startContainer ? range.startOffset : 0
     const end = node === range.endContainer ? range.endOffset : undefined
-    if (node.textContent?.slice(start, end).trim()) {
-      articles.add(node.parentElement?.closest<HTMLElement>(ARTICLE) ?? null)
-    }
+    const parent = node.parentElement
+    if (parent && isShown(parent) && node.textContent?.slice(start, end).trim()) elements.add(parent)
   }
   if (root.nodeType === Node.TEXT_NODE) add(root)
   const walker = root.ownerDocument!.createTreeWalker(root, NodeFilter.SHOW_TEXT)
   while (walker.nextNode()) add(walker.currentNode)
-  return articles
+  return Array.from(elements)
 }
 
 function outermostArticle(article: HTMLElement): HTMLElement {
@@ -294,28 +306,33 @@ function outermostArticle(article: HTMLElement): HTMLElement {
 
 /**
  * 選取內容的網址、標題與作者。只有選取的文字確定都是貼文作者寫的，才記作者：
- * 跨出一篇貼文、選到留言、或貼文是分享貼文時都不記
+ * 只要選到內文以外的文字（留言、連結預覽、別篇貼文），或貼文是分享貼文，都不記
  */
 export async function readSelectedPost(
   range: Range,
   text: string,
   pageUrl: string,
 ): Promise<Pick<FacebookPost, 'url' | 'title' | 'author'> | undefined> {
-  const selected = selectedArticles(range)
-  const posts = new Set(Array.from(selected, (el) => el && outermostArticle(el)))
+  const selected = selectedElements(range)
+  const posts = new Set(
+    selected.map((el) => {
+      const article = el.closest<HTMLElement>(ARTICLE)
+      return article && outermostArticle(article)
+    }),
+  )
   const [post] = posts
-  if (posts.size === 1 && !post) return undefined
+  if (posts.size <= 1 && !post) return undefined
   const selectedTitle = titleFrom(text, undefined)
   if (posts.size !== 1 || !post) return { url: withoutTracking(pageUrl), title: selectedTitle }
 
   const author = postAuthor(post)
   const [message] = messagesIn(post)
   const shared = nameBlocks(post).length > 1 || messagesIn(post).length > 1
-  const byAuthor = !shared && selected.size === 1 && selected.has(post)
+  const byAuthor = !shared && message !== undefined && selected.every((el) => message.contains(el))
   const name = byAuthor ? nameIn(author) : undefined
   return {
     // 讀不到貼文網址時記作者的頁面，不記目前網址：那可能是另一篇貼文
-    url: permalinkOf(post)?.url ?? videoIn(post) ?? profileUrl(author) ?? withoutTracking(pageUrl),
+    url: permalinkOf(post)?.url ?? (shared ? undefined : videoIn(post)) ?? profileUrl(author) ?? withoutTracking(pageUrl),
     title: shared || !message ? selectedTitle : titleFrom(await messageMarkdown(message, pageUrl), nameIn(author)),
     ...(name && { author: name }),
   }
@@ -326,11 +343,13 @@ export async function extractFacebookPost(
   pageUrl: string,
 ): Promise<FacebookPost | undefined> {
   const page = permalink(pageUrl)
-  const posts = postsIn(openModal(document) ?? document.querySelector('[role="main"]') ?? document.body)
+  const posts = postsIn(openModal(document) ?? Array.from(document.querySelectorAll('[role="main"]')).find(isShown) ?? document.body)
   // 單篇貼文的網址只認那一篇，對不到就不存，避免存成別人的貼文
   const article = page
     ? posts.find((post) => permalinkOf(post)?.id === page.id)
-    : closestToCenter(posts, document)
+    : isFeed(pageUrl)
+      ? postAtCenter(posts, document)
+      : undefined
   if (!article || nameBlocks(article).length !== 1 || messagesIn(article).length !== 1 || !timeLink(article)) {
     return undefined
   }
@@ -347,7 +366,10 @@ export async function extractFacebookPost(
     Array.from(article.querySelectorAll('img'))
       .filter(attached)
       // 還沒捲到的圖片尚未載入，沒有原始尺寸，改看排版寬度
-      .filter((img) => img.width >= MIN_DISPLAY_WIDTH && Math.max(img.naturalWidth, img.width) >= MIN_IMAGE_WIDTH)
+      .filter((img) => {
+        const { width } = img.getBoundingClientRect()
+        return width >= MIN_DISPLAY_WIDTH && Math.max(img.naturalWidth, width) >= MIN_IMAGE_WIDTH
+      })
       // 外部連結的預覽縮圖與影片封面不是貼文的圖片
       .filter((img) => {
         const link = img.closest('a')
@@ -378,7 +400,7 @@ export async function extractFacebookPost(
     title: titleFrom(text, name),
     ...(name && { author: name }),
     contentMarkdown,
-    ...(!page && { notice: `已存入${posts.length > 1 ? '畫面中央的' : ''}貼文${name ? `，作者：${name}` : ''}` }),
+    ...(!page && { notice: `已存入畫面中央的貼文${name ? `，作者：${name}` : ''}` }),
   }
 }
 
@@ -387,7 +409,7 @@ export const facebookPostSource: Source = {
   async extract({ document, url }) {
     const post = await extractFacebookPost(document, url)
     // 不退回原生抽取：那會把整片動態牆與留言存成筆記
-    if (!post) throw new Error('找不到可擷取的 Facebook 貼文，請先選取文字，再以右鍵選單擷取選取內容')
+    if (!post) throw new Error('找不到可擷取的 Facebook 貼文，請將貼文捲動到畫面中央，或先選取文字，再以右鍵選單擷取選取內容')
     const { contentMarkdown, ...metadata } = post
     return { contentMarkdown, metadata: { ...metadata, domain: new URL(url).hostname } }
   },
