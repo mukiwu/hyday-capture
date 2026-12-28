@@ -166,12 +166,24 @@ function postAtCenter(posts: HTMLElement[], document: Document): HTMLElement | u
   })
 }
 
+/** 收合的內文以省略號結尾，後面接展開按鈕，任何介面語言都一樣（2026-12-28 實測） */
+function endsCollapsed(message: HTMLElement): boolean {
+  return Array.from(message.querySelectorAll('[role="button"]')).some((button) => {
+    const before = message.ownerDocument.createRange()
+    before.setStart(message, 0)
+    before.setEndBefore(button)
+    return /(…|\.\.\.)\s*$/.test(before.toString())
+  })
+}
+
 /** 只點內文裡的查看更多；點擊只展開文字，不會送出任何內容。回傳內文是否已完整展開 */
 async function expand(article: HTMLElement): Promise<boolean> {
   const collapsed = () =>
     messagesIn(article)
       .flatMap((message) => Array.from(message.querySelectorAll<HTMLElement>('[role="button"]')))
       .filter((button) => SEE_MORE.test(button.textContent?.trim() ?? ''))
+  // 不認得的語言不點按鈕，由呼叫端註明內容不完整
+  if (collapsed().length === 0) return !messagesIn(article).some(endsCollapsed)
   for (const button of collapsed()) button.click()
   const deadline = Date.now() + EXPAND_TIMEOUT_MS
   while (collapsed().length > 0 && Date.now() < deadline) {

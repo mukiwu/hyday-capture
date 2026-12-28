@@ -412,6 +412,20 @@ describe('extractFacebookPost', () => {
     )
   })
 
+  it('介面語言不認得時不點按鈕，並註明內容不完整；其他按鈕不影響', async () => {
+    const withButton = (text: string, label: string) =>
+      render(`<div role="main">${post({ message: `<div dir="auto">${text}<div role="button">${label}</div></div>` })}</div>`)
+    withButton('Początek… ', 'Wyświetl więcej')
+    let clicked = 0
+    document.querySelector('[data-ad-rendering-role="story_message"] [role="button"]')!.addEventListener('click', () => (clicked += 1))
+    expect((await extractFacebookPost(document, POST))?.contentMarkdown).toBe(
+      'Początek…\n\n> 內文沒有完整展開，筆記只包含頁面上顯示的部分',
+    )
+    expect(clicked).toBe(0)
+    withButton('完整的內文。', '查看翻譯')
+    expect((await extractFacebookPost(document, POST))?.contentMarkdown).toBe('完整的內文。')
+  })
+
   it('圖片以 200px 為界，留言裡的圖片不存', async () => {
     const reply = comment('留言').replace('</div></div>', '</div><img src="https://cdn.example/reply.jpg" data-width="800"></div>')
     render(`<div role="main">${post({
