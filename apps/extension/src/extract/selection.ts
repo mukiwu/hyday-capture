@@ -280,7 +280,7 @@ function tidy(doc: Document, pageUrl: string, preserveNewlines: boolean): void {
 
 /** 公式可能提早結束，後面的文字就會當成 Markdown。拆開標籤與連結語法，空白不影響公式的顯示 */
 function safeTex(tex: string): string {
-  return tex.replace(/<(?=[a-z/!?])/gi, '\\lt ').replace(/\](?=[([:])/g, '] ')
+  return tex.replace(/<(?=[a-z/!?])/gi, '< ').replace(/\](?=[([:])/g, '] ')
 }
 
 function textNodes(root: Element): Text[] {

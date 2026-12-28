@@ -644,7 +644,7 @@ describe('打包後的 content script', () => {
     it.each([
       ['a$ [按這裡](javascript:run()) $b', '$a$ [按這裡] (javascript:run()) $b$'],
       ['x [按這裡](javascript:run())\\', '$x [按這裡] (javascript:run())\\$'],
-      ['&lt;<!-- -->img src=x onerror=run()&gt;', '$\\lt img src=x onerror=run()>$'],
+      ['&lt;<!-- -->img src=x onerror=run()&gt;', '$< img src=x onerror=run()>$'],
       ['\\text{if $x&gt;0$} \\$5', '$\\text{if $x>0$} \\$5$'],
     ])('公式的文字不會變成標籤或連結，一般寫法不變：%s', async (tex, expected) => {
       const math = `<math><semantics><mi>a</mi><annotation encoding="application/x-tex">${tex}</annotation></semantics></math>`
