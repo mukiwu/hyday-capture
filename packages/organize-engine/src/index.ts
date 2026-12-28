@@ -23,6 +23,7 @@ export {
   formatYouTubeDescription,
   parseYouTubeUrl,
   youtubeChapterOutline,
+  youtubeCollectionKind,
   youtubeTimestampUrl,
 } from './youtube'
 export type { YouTubeVideo } from './youtube'

@@ -10,8 +10,7 @@ import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { Window } from 'happy-dom'
 import { build } from 'vite'
-import { vi } from 'vitest'
-import type { ExtractResponse } from './content'
+import type { ExtractMessage, ExtractResponse } from './content'
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url))
 const PAGE_GLOBALS = [
@@ -42,26 +41,39 @@ export async function removePackage(packaged: Packaged | undefined): Promise<voi
 
 let runs = 0
 
-/** 在指定網址與 HTML 的頁面上送出整頁擷取訊息，回傳 content script 的回應 */
+/** 在指定網址與 HTML 的頁面上送出擷取訊息（預設整頁），回傳 content script 的回應 */
 export async function extractFromPage(
   packaged: Packaged,
-  page: { url: string; html: string; fetch: Fetch },
+  page: {
+    url: string
+    html: string
+    fetch: Fetch
+    message?: ExtractMessage
+    prepare?: (window: Window) => void
+  },
 ): Promise<ExtractResponse> {
   const window = new Window({
     url: page.url,
     settings: { disableJavaScriptFileLoading: true, disableCSSFileLoading: true },
   })
   window.document.write(page.html)
+  page.prepare?.(window)
 
   type Listener = (message: unknown, sender: unknown, respond: (r: ExtractResponse) => void) => unknown
   let listener: Listener | undefined
-  vi.stubGlobal('window', window)
+  const globals = globalThis as Record<string, unknown>
+  const saved = new Map<string, unknown>()
+  const stub = (name: string, value: unknown) => {
+    saved.set(name, globals[name])
+    globals[name] = value
+  }
+  stub('window', window)
   for (const name of PAGE_GLOBALS) {
     const value: unknown = window[name]
-    vi.stubGlobal(name, name === 'getComputedStyle' ? window.getComputedStyle.bind(window) : value)
+    stub(name, name === 'getComputedStyle' ? window.getComputedStyle.bind(window) : value)
   }
-  vi.stubGlobal('fetch', page.fetch)
-  vi.stubGlobal('chrome', {
+  stub('fetch', page.fetch)
+  stub('chrome', {
     runtime: { onMessage: { addListener: (fn: Listener) => (listener = fn) } },
   })
   try {
@@ -69,10 +81,14 @@ export async function extractFromPage(
     await import(/* @vite-ignore */ `${pathToFileURL(packaged.entry).href}?run=${runs++}`)
     return await new Promise<ExtractResponse>((resolve, reject) => {
       if (!listener) return reject(new Error('content script 沒有註冊訊息 listener'))
-      listener({ type: 'HYDAY_EXTRACT' }, undefined, resolve)
+      listener(page.message ?? { type: 'HYDAY_EXTRACT' }, undefined, resolve)
     })
   } finally {
-    vi.unstubAllGlobals()
+    // 只還原這裡改動的全域變數，呼叫端自己的替身不受影響
+    for (const [name, value] of saved) {
+      if (value === undefined) delete globals[name]
+      else globals[name] = value
+    }
     await window.happyDOM.close()
   }
 }

@@ -144,4 +144,24 @@ describe('打包後的 content script', () => {
     })
     expect(response).toMatchObject({ ok: true, data: { author: '示範作者', title: '畫面卡片上的說明' } })
   })
+
+  it.each([
+    ['播放清單', 'https://www.youtube.com/embed/videoseries?list=PLdemo'],
+    ['以參數指定的播放清單', 'https://www.youtube-nocookie.com/embed?listType=playlist&amp;list=PLdemo'],
+    ['頻道直播', 'https://www.youtube.com/embed/live_stream?channel=UCdemo'],
+  ])('文章內嵌%s時照常擷取文章，只略過那個嵌入', async (_name, src) => {
+    const paragraph = '<p>這是示範文章的段落，用來讓擷取器判斷正文範圍，內容足夠長才會被當成文章。</p>'.repeat(6)
+    const response = await extractFromPage(packaged, {
+      url: 'https://example.com/post',
+      html: `<html><head><title>示範文章</title></head><body><article><h1>示範文章</h1>${paragraph}
+        <iframe src="${src}"></iframe><p>中段文字</p>
+        <iframe src="https://www.youtube.com/embed/${VIDEO_ID}?list=PLdemo"></iframe>${paragraph}</article></body></html>`,
+      fetch: async () => new Response(''),
+    })
+    if (!response.ok) throw new Error(response.error)
+    const markdown = response.data.contentMarkdown
+    expect(markdown).toContain('中段文字')
+    expect(markdown.match(/https?:\S+/g)).toEqual([`https://www.youtube.com/watch?v=${VIDEO_ID}`])
+    expect(markdown).not.toMatch(/!\[|<iframe/)
+  })
 })

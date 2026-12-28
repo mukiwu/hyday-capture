@@ -69,6 +69,30 @@ export function parseYouTubeUrl(input: string): YouTubeVideo | null {
   return { id, url, ...(hasStart ? { startSeconds } : {}) }
 }
 
+/**
+ * 網址指向整份播放清單或頻道直播，而不是單支影片時，回傳它的種類；頁面與內嵌網址都適用。
+ * 從清單裡打開的影片（watch?v=…&list=…）仍是單支影片
+ */
+export function youtubeCollectionKind(input: string): 'playlist' | 'live' | null {
+  if (parseYouTubeUrl(input)) return null
+  let url: URL
+  try {
+    url = new URL(input)
+  } catch {
+    return null
+  }
+  if (!YOUTUBE_HOSTS.has(url.hostname.toLowerCase())) return null
+
+  const [first = '', ...rest] = url.pathname.split('/').filter(Boolean)
+  if (first === 'playlist') return 'playlist'
+  if (first === 'embed') {
+    if (rest[0] === 'live_stream') return 'live'
+    return rest[0] === 'videoseries' || url.searchParams.get('list') ? 'playlist' : null
+  }
+  const channelPath = first.startsWith('@') ? rest : ['channel', 'c', 'user'].includes(first) ? rest.slice(1) : []
+  return channelPath.length === 1 && channelPath[0] === 'live' ? 'live' : null
+}
+
 /** 產生 hyday-v2 可辨識的 YouTube 時間戳網址。 */
 export function youtubeTimestampUrl(video: YouTubeVideo, seconds: number): string {
   const start = Math.max(0, Math.floor(seconds))

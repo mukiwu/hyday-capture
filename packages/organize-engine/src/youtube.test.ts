@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { formatYouTubeDescription, parseYouTubeUrl, youtubeChapterOutline } from './youtube'
+import {
+  formatYouTubeDescription,
+  parseYouTubeUrl,
+  youtubeChapterOutline,
+  youtubeCollectionKind,
+} from './youtube'
 
 describe('parseYouTubeUrl', () => {
   it('辨識 watch 網址並移除追蹤參數', () => {
@@ -30,6 +35,31 @@ describe('parseYouTubeUrl', () => {
     expect(parseYouTubeUrl('https://www.youtube.com/embed/videoseries?list=PL123')).toBeNull()
     expect(parseYouTubeUrl('https://www.youtube.com/embed/live_stream?channel=UC123')).toBeNull()
     expect(parseYouTubeUrl('https://example.com/watch?v=aR97E7aKEgg')).toBeNull()
+  })
+})
+
+describe('youtubeCollectionKind', () => {
+  it.each([
+    ['https://www.youtube.com/playlist?list=PL123', 'playlist'],
+    ['https://m.youtube.com/playlist?list=PL123', 'playlist'],
+    ['https://www.youtube.com/@demo/live', 'live'],
+    ['https://www.youtube.com/channel/UC123/live/', 'live'],
+    ['https://www.youtube.com/c/demo/live', 'live'],
+    ['https://www.youtube.com/user/demo/live', 'live'],
+  ])('%s 是整份清單或頻道直播', (url, kind) => {
+    expect(youtubeCollectionKind(url)).toBe(kind)
+  })
+
+  it.each([
+    'https://www.youtube.com/watch?v=aR97E7aKEgg&list=PL123',
+    'https://www.youtube.com/embed/aR97E7aKEgg?list=PL123',
+    'https://www.youtube.com/live/aR97E7aKEgg',
+    'https://www.youtube.com/@live',
+    'https://www.youtube.com/@demo/videos',
+    'https://example.com/playlist?list=PL123',
+    'https://example.com/@demo/live',
+  ])('%s 不擋', (url) => {
+    expect(youtubeCollectionKind(url)).toBeNull()
   })
 })
 

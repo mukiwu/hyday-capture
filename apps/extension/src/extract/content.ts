@@ -18,6 +18,7 @@ import {
 } from './notionPage'
 import { loadMarkdownConverter } from './markdownConverter'
 import { parseWithDefuddle } from './defuddle'
+import { skipCollectionEmbeds, unsupportedPageMessage } from './youtubeCollection'
 import {
   extractFacebookVideo,
   facebookVideoMarkdown,
@@ -138,12 +139,14 @@ async function parseNativePage(): Promise<ParsedPage> {
   // 邊界是啟發式、會誤判，parseWithBoundaryFallback 保證誤判最壞只退回原生抽取，
   // 不會讓抽得到的頁面變成抽不到，見 boundaryFallback
   const boundary = markPostBoundary(document, location.href)
+  const restoreEmbeds = skipCollectionEmbeds(document)
   let result: Awaited<ReturnType<typeof parseWithDefuddle>>
   try {
     result = await parseWithBoundaryFallback(boundary.selector, (contentSelector) =>
       parseWithDefuddle(document, { url: location.href, contentSelector }),
     )
   } finally {
+    restoreEmbeds()
     boundary.restore()
     restoreDom()
   }
@@ -190,6 +193,9 @@ async function youtubeTranscriptMarkdown(): Promise<string | undefined> {
 }
 
 async function parsePage(): Promise<ParsedPage> {
+  const unsupported = unsupportedPageMessage(location.href)
+  if (unsupported) throw new Error(unsupported)
+
   const youtube = parseYouTubeUrl(location.href)
   if (youtube) {
     // YouTube 頁面不是文章；正文交給 Hyday 的裸 URL → embed seam，描述與字幕
