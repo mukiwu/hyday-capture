@@ -179,6 +179,26 @@ describe('打包後的 content script', () => {
     })
   })
 
+  it('在 Reel 頁選取影片說明時記作者，選取留言時不記，外部連結還原', async () => {
+    const external = `https://l.facebook.com/l.php?u=${encodeURIComponent('https://example.com/a?12345&fbclid=x')}&h=track`
+    const story = json(reelStory({ actors: [{ name: '示範作者' }], message: { text: '示範說明\n第二行' } }))
+    const pick = (id: string) =>
+      extractFromPage(packaged, {
+        url: 'https://www.facebook.com/reel/42',
+        html: `<html><body>${story}<div id="caption"><div>示範說明</div><div>第二行</div></div>
+          <div id="comment">訪客的留言 <a href="${external}">範例</a></div></body></html>`,
+        fetch: async () => new Response('<video></video>'),
+        message: { type: 'HYDAY_EXTRACT_SELECTION' },
+        prepare: (window) => window.getSelection()!.selectAllChildren(window.document.getElementById(id)!),
+      })
+    expect(await pick('caption')).toMatchObject({ data: { author: '示範作者', url: 'https://www.facebook.com/reel/42' } })
+    const comment = await pick('comment')
+    expect(comment).toMatchObject({
+      data: { title: '訪客的留言 範例', contentMarkdown: '訪客的留言 [範例](https://example.com/a?12345)' },
+    })
+    expect(comment).not.toHaveProperty('data.author', '示範作者')
+  })
+
   it('Reel 的 script 沒有內容時，改讀畫面上的卡片', async () => {
     const response = await extractFromPage(packaged, {
       url: 'https://www.facebook.com/reel/42',

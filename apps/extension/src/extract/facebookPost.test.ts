@@ -77,6 +77,7 @@ describe('isFacebookPostPage', () => {
       'https://www.facebook.com/groups/123/posts/456/',
       'https://www.facebook.com/permalink.php?story_fbid=1&id=2',
       'https://zh-tw.facebook.com/demo.page',
+      'https://www.facebook.com/events/1/permalink/2/',
     ]) {
       expect(isFacebookPostPage(url), url).toBe(true)
     }
@@ -86,6 +87,7 @@ describe('isFacebookPostPage', () => {
     for (const url of [
       'https://www.facebook.com/help/123',
       'https://www.facebook.com/privacy/policy/',
+      'https://www.facebook.com/events/1/',
       'https://developers.facebook.com/docs/',
       'https://notfacebook.com/',
     ]) {
@@ -109,6 +111,21 @@ describe('extractFacebookPost', () => {
       author: '示範作者',
       contentMarkdown: '第一行\n\n第二行 😀\n\n![](https://cdn.example/photo.jpg?a=1&b=2)',
     })
+  })
+
+  it('時間連結指向照片時，來源記照片網址並去掉追蹤參數', async () => {
+    render(`<div role="main">${post({ link: 'https://www.facebook.com/photo/', message: '照片說明' }).replace('/photo/?', '/photo/?fbid=9&')}</div>`)
+    expect(await extractFacebookPost(document, PAGE)).toMatchObject({ url: 'https://www.facebook.com/photo/?fbid=9' })
+  })
+
+  it('舊式社團網址與從通知開啟的視窗，都只存編號相符的那一篇', async () => {
+    const link = 'https://www.facebook.com/groups/demo/posts/111/'
+    render(`<div role="dialog" aria-modal="true">${post({ link, message: '社團貼文' })}</div>`)
+    for (const param of ['view=permalink&id=', 'multi_permalinks=']) {
+      const page = `https://www.facebook.com/groups/demo/?${param}`
+      expect((await extractFacebookPost(document, `${page}111`))?.contentMarkdown, param).toBe('社團貼文')
+      expect(await extractFacebookPost(document, `${page}222`), param).toBeUndefined()
+    }
   })
 
   it('彈出視窗開著時只看視窗裡的貼文，不拿背景的貼文', async () => {

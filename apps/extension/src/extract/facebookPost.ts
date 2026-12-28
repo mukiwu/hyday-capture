@@ -7,6 +7,7 @@
  */
 import { applyParagraphBreaks } from '@hyday-capture/organize-engine'
 import { hardenParagraphs } from './hardenParagraphs'
+import { externalUrl, tidyControls } from './facebookLinks'
 import { parseFacebookVideoUrl } from './facebookVideo'
 import { loadMarkdownConverter } from './markdownConverter'
 import type { Source } from './source'
@@ -20,6 +21,7 @@ const ARTICLE = '[role="article"]'
 const MESSAGE = '[data-ad-rendering-role="story_message"], [data-ad-preview="message"]'
 const AUTHOR = '[data-ad-rendering-role="profile_name"]'
 const GROUP_PATH = /^\/groups\/[^/]+\/?$/
+const PHOTO_PATH = /\/photos?(\/|$|\.php)/
 const GROUP_MEMBER_PATH = /^\/groups\/[^/]+\/user\//
 const SEE_MORE = /^(查看更多|顯示更多|展开|See more|もっと見る|더 보기|Ver más|Ver mais|Voir plus|Mehr ansehen|Mehr anzeigen|Altro\.\.\.|Altro|Xem thêm|ดูเพิ่มเติม|Lihat selengkapnya)$/i
 /** 展開後的按鈕，原文剛好以省略號結尾時會誤認成收合 */
@@ -42,7 +44,8 @@ export type FacebookPost = {
 
 export function isFacebookPostPage(url: string): boolean {
   const { hostname, pathname } = new URL(url)
-  return HOST.test(hostname) && !NON_POST_SECTIONS.has(pathname.split('/')[1] ?? '')
+  // 活動討論區裡的單篇貼文仍是貼文
+  return HOST.test(hostname) && (!NON_POST_SECTIONS.has(pathname.split('/')[1] ?? '') || permalink(url) !== undefined)
 }
 
 /**
@@ -50,9 +53,9 @@ export function isFacebookPostPage(url: string): boolean {
  * 指向特定內容，畫面中央那篇不一定是它，不可以當成動態牆
  */
 function isFeed(url: string): boolean {
-  const { pathname, searchParams } = new URL(url)
+  const { pathname } = new URL(url)
   const single = /^\/(photo|photo\.php|permalink\.php|story\.php|share|stories|media)(\/|$)|\/(photos|videos)\/[^/]/
-  return !single.test(pathname) && searchParams.get('view') !== 'permalink'
+  return !single.test(pathname) && !isOldGroupPost(new URL(url))
 }
 
 type Permalink = { id: string; url: string }
@@ -71,11 +74,16 @@ function permalink(href: string): Permalink | undefined {
     return { id: story, url: `https://www.facebook.com/permalink.php?story_fbid=${story}&id=${owner}` }
   }
   // 單篇社團貼文的時間連結把貼文編號放在參數裡
-  const groupPost = url.searchParams.get('multi_permalinks')
+  const groupPost = url.searchParams.get(isOldGroupPost(url) ? 'id' : 'multi_permalinks')
   if (GROUP_PATH.test(path) && groupPost && /^\d+$/.test(groupPost)) {
     return { id: groupPost, url: `https://www.facebook.com${path}/posts/${groupPost}` }
   }
   return undefined
+}
+
+/** 舊式的單篇社團貼文網址，例如 /groups/demo?view=permalink&id=111 */
+function isOldGroupPost({ searchParams }: URL): boolean {
+  return searchParams.get('view') === 'permalink'
 }
 
 function ownedBy(article: Element) {
@@ -124,7 +132,7 @@ function timeLink(article: Element): HTMLAnchorElement | undefined {
     if (!own(a) || name.contains(a) || !isAfter(a, name)) return false
     if (ends.some((end) => end.contains(a) || isAfter(a, end))) return false
     const href = loadedHref(a)
-    return !href || /\/photos?(\/|$|\.php)/.test(new URL(href).pathname) ||
+    return !href || PHOTO_PATH.test(new URL(href).pathname) ||
       Boolean(permalink(href) ?? parseFacebookVideoUrl(href))
   })
 }
@@ -132,6 +140,12 @@ function timeLink(article: Element): HTMLAnchorElement | undefined {
 function permalinkOf(article: Element): Permalink | undefined {
   const link = timeLink(article)
   return permalink((link && loadedHref(link)) ?? '')
+}
+
+/** 只有一張照片的貼文，時間連結可能指向照片 */
+function photoUrl(article: Element): string | undefined {
+  const link = timeLink(article)
+  return PHOTO_PATH.test(pathOf(link)) ? withoutTracking(link!.href) : undefined
 }
 
 /** 貼文附的影片。內文裡提到的其他影片連結不算 */
@@ -195,35 +209,12 @@ async function expand(article: HTMLElement): Promise<boolean> {
   return collapsed().length === 0
 }
 
-/** 外部連結包在 l.facebook.com 或 lm.facebook.com 的轉址裡，還原成原網址；站內連結回 undefined */
-function externalUrl(href: string, base: string): string | undefined {
-  try {
-    const url = new URL(href, base)
-    const target = /^lm?\.facebook\.com$/.test(url.hostname) ? new URL(url.searchParams.get('u') ?? '') : url
-    if (!/^https?:$/.test(target.protocol) || /(^|\.)facebook\.com$/i.test(target.hostname)) return undefined
-    target.searchParams.delete('fbclid')
-    return target.href
-  } catch {
-    return undefined
-  }
-}
-
 /** 整理成可以轉 Markdown 的 HTML：表情圖換回文字、拿掉按鈕、連結去掉轉址 */
 function messageHtml(message: HTMLElement, base: string): string {
   const clone = message.cloneNode(true) as HTMLElement
   for (const img of clone.querySelectorAll('img')) img.replaceWith(img.alt)
   tidyControls(clone, base)
   return clone.innerHTML
-}
-
-/** 拿掉按鈕，外部連結還原成原網址，站內連結只留文字 */
-function tidyControls(content: Element, base: string): void {
-  for (const button of content.querySelectorAll('[role="button"]')) button.remove()
-  for (const a of content.querySelectorAll('a')) {
-    const url = externalUrl(a.getAttribute('href') ?? '', base)
-    if (url) a.setAttribute('href', url)
-    else a.replaceWith(...a.childNodes)
-  }
 }
 
 /**
@@ -354,7 +345,7 @@ export async function readSelectedPost(
   const name = byAuthor ? nameIn(author) : undefined
   return {
     // 讀不到貼文網址時記作者的頁面，不記目前網址：那可能是另一篇貼文
-    url: permalinkOf(post)?.url ?? (shared ? undefined : videoIn(post)) ?? profileUrl(author) ?? withoutTracking(pageUrl),
+    url: permalinkOf(post)?.url ?? photoUrl(post) ?? (shared ? undefined : videoIn(post)) ?? profileUrl(author) ?? withoutTracking(pageUrl),
     title: shared || !message ? selectedTitle : titleFrom(await messageMarkdown(message, pageUrl), nameIn(author)),
     ...(name && { author: name }),
   }
@@ -366,7 +357,7 @@ export async function extractFacebookPost(
 ): Promise<FacebookPost | undefined> {
   const modal = openModal(document)
   // 從社團通知進入時，網址帶著那一篇的編號，但頁面是社團動態牆，往下捲網址也不變
-  const isGroupFeed = !modal && GROUP_PATH.test(new URL(pageUrl).pathname)
+  const isGroupFeed = !modal && GROUP_PATH.test(new URL(pageUrl).pathname) && !isOldGroupPost(new URL(pageUrl))
   const page = isGroupFeed ? undefined : permalink(pageUrl)
   const posts = postsIn(modal ?? Array.from(document.querySelectorAll('[role="main"]')).find(isShown) ?? document.body)
   // 單篇貼文的網址只認那一篇，對不到就不存，避免存成別人的貼文
@@ -421,7 +412,7 @@ export async function extractFacebookPost(
   const author = postAuthor(article)
   const name = nameIn(author)
   return {
-    url: (page ?? permalinkOf(article))?.url ?? video ?? profileUrl(author) ?? withoutTracking(pageUrl),
+    url: (page ?? permalinkOf(article))?.url ?? photoUrl(article) ?? video ?? profileUrl(author) ?? withoutTracking(pageUrl),
     title: titleFrom(text, name),
     ...(name && { author: name }),
     contentMarkdown,
