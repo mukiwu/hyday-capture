@@ -269,6 +269,41 @@ describe('打包後的 content script', () => {
       }
     })
 
+    it.each([
+      ['編輯器在文章裡', (editor: string) => `<article>${editor}</article>`],
+      ['文章在編輯器裡', (editor: string) => `<div contenteditable="true"><article>${editor}</article></div>`],
+    ])('Medium 的草稿完全不改動：%s', async (_name, wrap) => {
+      const draft = '<div contenteditable="true"><p>Share</p><p>Dec 28, 2026</p><div><a href="https://medium.com/plans">方案</a></div><p>草稿內容</p></div>'
+      const body = `<main>${wrap(draft)}${paragraph}</main>`
+      const changes: string[] = []
+      const response = await extractFromPage(packaged, {
+        url: 'https://medium.com/p/demo/edit',
+        html: `<html><head><title>草稿</title><meta property="og:site_name" content="Medium"></head><body>${body}</body></html>`,
+        fetch: async () => new Response(''),
+        prepare: (window) => {
+          const editor = window.document.querySelector('[contenteditable]')!
+          new window.MutationObserver(() => changes.push(editor.innerHTML)).observe(editor, {
+            subtree: true,
+            childList: true,
+            characterData: true,
+            attributes: true,
+          })
+        },
+      })
+      expect(response.ok).toBe(true)
+      expect(changes).toEqual([])
+    })
+
+    it('唯讀的 role=textbox 不是編輯器，分段照常', async () => {
+      const response = await extractFromPage(packaged, {
+        url: 'https://example.com/post',
+        html: `<html><head><title>示範文章</title></head><body><article>${paragraph}
+          <div role="textbox" contenteditable="false" ${PRE}>甲段\n\n乙段</div></article></body></html>`,
+        fetch: async () => new Response(''),
+      })
+      expect(response).toMatchObject({ ok: true, data: { contentMarkdown: expect.stringContaining('甲段\n\n乙段') } })
+    })
+
     it('一般內容的分段不受影響', async () => {
       const response = await extractFromPage(packaged, {
         url: 'https://example.com/post',

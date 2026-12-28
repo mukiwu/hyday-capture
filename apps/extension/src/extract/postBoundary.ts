@@ -113,13 +113,13 @@ export function markPostBoundary(doc: Document = document, pageUrl = location.hr
     const candidates = new Set<Element>()
     for (const anchor of anchors) {
       const container = containerFor(anchor, bodyTextLength)
-      if (container) candidates.add(container)
+      if (container && !isEditable(container)) candidates.add(container)
     }
     if (candidates.size === 0) return noop
 
     // 多個候選時取字最多的那個，通常就是貼文本體而不是它的某個子區塊
     const best = [...candidates].sort((a, b) => textLength(b) - textLength(a))[0]
-    if (!best || isEditable(best)) return noop
+    if (!best) return noop
 
     best.setAttribute(MARK_ATTR, '')
     return {
