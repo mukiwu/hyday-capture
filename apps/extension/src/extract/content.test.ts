@@ -363,16 +363,25 @@ describe('打包後的 content script', () => {
   describe('擷取選取內容', () => {
     const select = async (body: string, pick: (window: Window) => void, url = 'https://example.com/blog/post') => {
       let after = ''
+      let before = ''
+      let selected = ''
       const response = await extractFromPage(packaged, {
         url,
         html: `<html><head><title>示範文章</title></head><body>${body}</body></html>`,
         fetch: async () => new Response(''),
         message: { type: 'HYDAY_EXTRACT_SELECTION' },
-        prepare: (window) => pick(window),
-        inspect: (window) => (after = window.document.body.innerHTML),
+        prepare: (window) => {
+          pick(window)
+          before = window.getSelection()!.toString()
+        },
+        inspect: (window) => {
+          after = window.document.body.innerHTML
+          selected = window.getSelection()!.toString()
+        },
       })
       if (!response.ok) throw new Error(response.error)
       expect(after).toBe(body)
+      expect(selected).toBe(before)
       return response.data.contentMarkdown
     }
     const all = (window: Window) =>
@@ -482,6 +491,28 @@ describe('打包後的 content script', () => {
       expect(markdown).toContain('&#60;img src=x onerror=run()>')
       expect(markdown).not.toMatch(/<img|<iframe|javascript:/)
       expect(markdown).toContain('![圖 (x) y](https://example.com/a.png)')
+    })
+
+    it('危險的連結只留文字，小圖示存成說明，標題與作者沿用整頁的結果', async () => {
+      const response = await extractFromPage(packaged, {
+        url: 'https://example.com/blog/post',
+        html: `<html><head><title>示範文章</title><meta name="author" content="示範作者"></head>
+          <body><p id="pick"><a href="javascript:run()">按這裡</a> <img id="icon" src="/e.png" alt="😀"></p></body></html>`,
+        fetch: async () => new Response(''),
+        message: { type: 'HYDAY_EXTRACT_SELECTION' },
+        prepare: (window) => {
+          window.document.getElementById('icon')!.getBoundingClientRect = () => ({ width: 20, height: 20 }) as never
+          all(window)
+        },
+      })
+      expect(response).toMatchObject({
+        ok: true,
+        data: { contentMarkdown: '按這裡 😀', title: '示範文章', author: '示範作者', url: 'https://example.com/blog/post' },
+      })
+    })
+
+    it('以換行標籤分段的內容，擷取後仍可再次擷取', async () => {
+      expect(await select('<div id="pick">第一段<br><br>第二段</div>', all)).toBe('第一段\n\n第二段')
     })
 
     it('只選取圖片也能擷取', async () => {

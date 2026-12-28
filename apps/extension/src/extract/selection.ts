@@ -204,6 +204,17 @@ function textNodes(root: Element): Text[] {
   return texts
 }
 
+/** 抽取標題與作者時會暫時改動頁面文字，選取範圍會跟著跑掉。記下起訖位置，回傳還原函式 */
+export function rememberSelection(selection: Selection | null): () => void {
+  if (!selection || selection.isCollapsed) return () => {}
+  const { anchorNode, anchorOffset, focusNode, focusOffset } = selection
+  return () => {
+    // 抽取期間頁面可能自己重畫，原本的位置就不在了
+    if (!anchorNode?.isConnected || !focusNode?.isConnected) return
+    selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset)
+  }
+}
+
 /** 沒有選取任何內容時回 undefined */
 export async function selectionMarkdown({ document, url }: Page): Promise<string | undefined> {
   const view = document.defaultView
