@@ -44,12 +44,13 @@ export function isFacebookPostPage(url: string): boolean {
 }
 
 /**
- * 沒有指定某一篇的頁面：首頁、粉絲專頁與社團。照片、限時動態與讀不出編號的單篇網址
+ * 列出多篇貼文的頁面：首頁、粉絲專頁、社團與搜尋結果。照片、限時動態與讀不出編號的單篇網址
  * 指向特定內容，畫面中央那篇不一定是它，不可以當成動態牆
  */
 function isFeed(url: string): boolean {
-  const { pathname } = new URL(url)
-  return !/(^|\/)(posts|permalink|photos?|photo\.php|permalink\.php|story\.php|share|stories|videos)(\/|$)/.test(pathname)
+  const { pathname, searchParams } = new URL(url)
+  const single = /^\/(photo|photo\.php|permalink\.php|story\.php|share|stories|media)(\/|$)|\/(photos|videos)\/[^/]/
+  return !single.test(pathname) && searchParams.get('view') !== 'permalink'
 }
 
 type Permalink = { id: string; url: string }
@@ -281,7 +282,13 @@ async function messageMarkdown(message: HTMLElement, pageUrl: string): Promise<s
   return applyParagraphBreaks(toMarkdown(html, pageUrl)).replace(/^(\s*)#/gm, '$1\\#')
 }
 
-/** 選取範圍裡看得見的文字所在的元素 */
+/** 點三下選取最後一段時，範圍會跨過後面看不見或不能選取的文字，例如按鈕，它們不會存進筆記 */
+function isSelectable(el: Element): boolean {
+  const { visibility, userSelect } = getComputedStyle(el)
+  return isShown(el) && visibility !== 'hidden' && userSelect !== 'none'
+}
+
+/** 選取範圍裡會存進筆記的文字所在的元素 */
 function selectedElements(range: Range): Element[] {
   const elements = new Set<Element>()
   const root = range.commonAncestorContainer
@@ -291,7 +298,7 @@ function selectedElements(range: Range): Element[] {
     const start = node === range.startContainer ? range.startOffset : 0
     const end = node === range.endContainer ? range.endOffset : undefined
     const parent = node.parentElement
-    if (parent && isShown(parent) && node.textContent?.slice(start, end).trim()) elements.add(parent)
+    if (parent && isSelectable(parent) && node.textContent?.slice(start, end).trim()) elements.add(parent)
   }
   if (root.nodeType === Node.TEXT_NODE) add(root)
   const walker = root.ownerDocument!.createTreeWalker(root, NodeFilter.SHOW_TEXT)
@@ -342,8 +349,11 @@ export async function extractFacebookPost(
   document: Document,
   pageUrl: string,
 ): Promise<FacebookPost | undefined> {
-  const page = permalink(pageUrl)
-  const posts = postsIn(openModal(document) ?? Array.from(document.querySelectorAll('[role="main"]')).find(isShown) ?? document.body)
+  const modal = openModal(document)
+  // 從社團通知進入時，網址帶著那一篇的編號，但頁面是社團動態牆，往下捲網址也不變
+  const isGroupFeed = !modal && GROUP_PATH.test(new URL(pageUrl).pathname)
+  const page = isGroupFeed ? undefined : permalink(pageUrl)
+  const posts = postsIn(modal ?? Array.from(document.querySelectorAll('[role="main"]')).find(isShown) ?? document.body)
   // 單篇貼文的網址只認那一篇，對不到就不存，避免存成別人的貼文
   const article = page
     ? posts.find((post) => permalinkOf(post)?.id === page.id)

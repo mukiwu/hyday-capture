@@ -429,9 +429,28 @@ describe('extractFacebookPost', () => {
     expect(await extractFacebookPost(document, PAGE)).toBeUndefined()
   })
 
+  it('粉專的貼文分頁、搜尋結果與名稱像路徑的頁面都是動態牆', async () => {
+    render(`<div role="main">${post({ message: '中央的貼文' })}</div>`)
+    for (const path of ['demo.page/posts/', 'search/posts/?q=demo', 'groups/photos/', 'photo.studio/']) {
+      expect((await extractFacebookPost(document, `https://www.facebook.com/${path}`))?.contentMarkdown, path).toBe('中央的貼文')
+    }
+  })
+
+  it('從社團通知進入動態牆後，存畫面中央的貼文並告知作者', async () => {
+    const url = 'https://www.facebook.com/groups/demo/'
+    render(`<div role="main">${post({ author: '通知的作者', link: '/groups/demo/posts/111/', message: '通知的貼文' })}
+      ${post({ author: '中央作者', link: '/groups/demo/posts/222/', message: '中央的貼文' })}</div>`)
+    document.querySelector('[role="article"]')!.getBoundingClientRect = () => ({ top: -900, bottom: -100 }) as DOMRect
+    expect(await extractFacebookPost(document, `${url}?multi_permalinks=111&notif_id=1`)).toMatchObject({
+      url: `${url}posts/222`,
+      contentMarkdown: '中央的貼文',
+      notice: '已存入畫面中央的貼文，作者：中央作者',
+    })
+  })
+
   it('網址指向照片或讀不出編號的單篇內容時，不改存畫面中央的貼文', async () => {
     render(`<div role="main">${post({ message: '背景貼文' })}</div>`)
-    for (const path of ['photo/?fbid=1', 'photo.php?fbid=1', 'demo.page/photos/1', 'story.php?story_fbid=1', 'share/p/demo/', 'stories/1/']) {
+    for (const path of ['photo/?fbid=1', 'photo.php?fbid=1', 'demo.page/photos/1', 'story.php?story_fbid=1', 'share/p/demo/', 'stories/1/', 'groups/demo?view=permalink&id=1']) {
       expect(await extractFacebookPost(document, `https://www.facebook.com/${path}`), path).toBeUndefined()
     }
   })
@@ -542,6 +561,15 @@ describe('readSelectedPost', () => {
   it('選取範圍帶到看不見的文字時仍算同一篇', async () => {
     render(`<div role="main">${post({ message: '<div dir="auto">貼文</div>', rest: '<span id="end" hidden>隱藏</span>' })}</div>`)
     expect((await readSelectedPost(...select(messages()[0]!, document.getElementById('end')!), PAGE))?.author).toBe('示範作者')
+  })
+
+  it('點三下選取最後一段時，範圍跨過不能選取的按鈕仍記作者', async () => {
+    for (const style of ['user-select: none', 'visibility: hidden']) {
+      render(`<div role="main">${post({ message: '<div dir="auto">貼文</div>', rest: `<div id="end" style="${style}">所有心情</div>` })}</div>`)
+      const [range] = select(messages()[0]!, document.getElementById('end')!)
+      for (const button of document.querySelectorAll<HTMLElement>('[role="button"]')) button.style.userSelect = 'none'
+      expect((await readSelectedPost(range, '貼文', PAGE))?.author, style).toBe('示範作者')
+    }
   })
 
   it('選取分享影片的文字時，來源不記成原作者的影片', async () => {
