@@ -41,9 +41,11 @@ export function hardenParagraphs(doc: Document = document): () => void {
     const original = node.data
     const [first = '', ...rest] = original.split(/\n+/)
     const added = rest.flatMap((line) => [doc.createElement('br'), doc.createTextNode(line)])
+    const lines = doc.createDocumentFragment()
+    for (const extra of added) lines.appendChild(extra)
     // 原本的文字節點留在原位，頁面自己的程式仍找得到它
     node.data = first
-    node.after(...added)
+    node.after(lines)
     return () => {
       node.data = original
       for (const extra of added) extra.remove()

@@ -19,7 +19,8 @@ export function prepareVideos(page: Document, pageUrl: string): void {
     const inLine = el.parentElement?.closest(SINGLE_LINE_CONTAINERS)
     if (!inLine) isolate(el)
     if (mp4) el.replaceWith(link(page, mp4.url, mp4.name))
-    else if (youtube && inLine) el.replaceWith(link(page, youtube, youtube))
+    // 引言的每一行都有 > 開頭，裸網址不會顯示播放器
+    else if (youtube && (inLine || el.closest('blockquote'))) el.replaceWith(link(page, youtube, youtube))
     // 延遲載入的影片網址在 data-src，轉換器只看 src
     else if (youtube) el.setAttribute('src', youtube)
   }

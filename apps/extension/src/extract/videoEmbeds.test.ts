@@ -30,6 +30,15 @@ describe('內嵌影片', () => {
     expect(await convert(`<ul><li>看 ${FRAME}</li></ul>`)).toBe(`- 看 [${YOUTUBE}](${YOUTUBE})`)
   })
 
+  it('引言裡留下可以點的連結', async () => {
+    expect(await convert(`<blockquote><p>前文</p>${FRAME}</blockquote>`)).toBe(`> 前文\n> \n> [${YOUTUBE}](${YOUTUBE})`)
+  })
+
+  it('從 Google 文件貼上、整篇包在 b 裡的文章，影片留在原本的位置', async () => {
+    const markdown = await convert(`<b><p>一</p><p>二</p>${FRAME}<p>三</p></b>`)
+    expect(markdown.replace(/\*/g, '').trim().split(/\s+/)).toEqual(['一', '二', YOUTUBE, '三'])
+  })
+
   it('連續影片與合併儲存格的表格不產生空行', async () => {
     const video = '<video src="https://e.com/a.mp4"></video>'
     const markdown = await convert(`<table><tr><td colspan="2">${video}${video}</td></tr><tr><td>1</td><td>2</td></tr></table>`)

@@ -10,12 +10,15 @@ const BLOCKS =
 /** 節點所在的區塊，以及它在區塊裡最外層的祖先 */
 function positionOf(node: Element): { block: Element; top: Element } {
   let top = node
-  while (top.parentElement && !top.parentElement.matches(BLOCKS)) top = top.parentElement
+  while (top.parentElement && !isBlock(top.parentElement)) top = top.parentElement
   return { block: top.parentElement ?? top, top }
 }
 
+/** 舊網頁與 Google 文件會用 font、b 包住整篇文章，裡面有區塊時同樣當成區塊，否則順序會錯亂 */
 function isBlock(node: Node): boolean {
-  return node.nodeType === 1 && (node as Element).matches(BLOCKS)
+  if (node.nodeType !== 1) return false
+  const el = node as Element
+  return el.matches(BLOCKS) || el.querySelector(BLOCKS) !== null
 }
 
 /** 同一層裡排在前面、還沒遇到其他區塊的節點 */
@@ -92,7 +95,7 @@ export function splitLineBreaks(page: Document): void {
 }
 
 function asList(paragraph: Element): void {
-  const marker = /^\s*(?:[-*+]|(\d{1,9})\.)\s+(?=\S)/.exec(paragraph.textContent ?? '')
+  const marker = /^\s*(?:[-*+]|(\d{1,3})\.)\s+(?=\S)/.exec(paragraph.textContent ?? '')
   const first = paragraph.ownerDocument.createTreeWalker(paragraph, 4 /* NodeFilter.SHOW_TEXT */).nextNode() as Text | null
   if (!marker || !first?.data.startsWith(marker[0])) return
   first.data = first.data.slice(marker[0].length)

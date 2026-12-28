@@ -8,7 +8,7 @@
  * 副檔名一律收斂到 Hyday 的白名單，因為 Hyday 的 hyday-asset 協定只供這幾種，
  * 存成別的副檔名會拿到 415、圖就是壞的（見 v2 electron/vault.cjs 的 ASSET_MIME）。
  */
-import { mapOutsideFences, scanOutsideFences } from './fences'
+import { mapOutsideCode } from './fences'
 
 /** 圖片落點，vault 底下的固定資料夾；Hyday 以 vault-root 的 assets/ 引用它。 */
 export const ASSETS_DIR = 'assets'
@@ -55,14 +55,15 @@ export function extensionForContentType(contentType: string | undefined): string
   return CONTENT_TYPE_EXTENSION[base] ?? null
 }
 
-/** 撈出內容裡所有遠端圖片網址（去重、保持出現順序），圍籬內與非遠端的都跳過 */
+/** 撈出內容裡所有遠端圖片網址（去重、保持出現順序），程式碼內與非遠端的都跳過 */
 export function findRemoteImageUrls(markdown: string): string[] {
   const seen = new Set<string>()
-  scanOutsideFences(markdown, (chunk) => {
+  mapOutsideCode(markdown, (chunk) => {
     for (const match of chunk.matchAll(IMAGE_RE)) {
       const url = match[1] && unescapeUrl(match[1])
       if (url && /^https?:\/\//i.test(url)) seen.add(url)
     }
+    return chunk
   })
   return [...seen]
 }
@@ -127,28 +128,9 @@ export function assetFileName(url: string, contentType?: string): string | null 
   return `${stem}-${shortHash(url)}.${ext}`
 }
 
-// 內容只有圖片（可含空白）的連結。社群平台把每張圖包一層照片檢視頁的連結，
-// 網址常含中括號（FB 的 __cft__ 追蹤參數），所以外層只以括號界定、不管中括號
-const LINKED_IMAGES_RE =
-  /\[(\s*(?:!\[(?:\\.|[^\]\\])*\]\((?:\\.|[^)\\])*\)\s*)+)\]\((?:\\.|[^)\\])*\)/g
-
-/**
- * 拆掉「只包著圖片」的外層連結。
- *
- * Hyday 讀 `[![](x.jpg)](url)` 會得到 p > a > img，而 img 在 Plate 是 block 元素、
- * 塞在 inline 連結裡渲染不出來，畫面就是一塊空白（2026-07-26 FB 與 X 實測）。
- * 拆掉也不只是繞過限制：那層連結是平台的照片檢視頁、還帶追蹤參數，對本機存檔沒價值，
- * 圖片本身才是內容。連結裡除了圖還有文字就不動，那是有意義的連結。
- */
-export function unwrapLinkedImages(markdown: string): string {
-  return mapOutsideFences(markdown, (chunk) =>
-    chunk.replace(LINKED_IMAGES_RE, (_whole, images: string) => images.trim()),
-  )
-}
-
 /** 把已下載的圖片網址改寫成 vault 相對路徑；沒對應到的原樣留著 */
 export function rewriteImageUrls(markdown: string, mapping: Record<string, string>): string {
-  return mapOutsideFences(markdown, (chunk) =>
+  return mapOutsideCode(markdown, (chunk) =>
     chunk.replace(IMAGE_RE, (whole, url: string, title: string | undefined) => {
       const name = mapping[unescapeUrl(url)]
       if (!name) return whole

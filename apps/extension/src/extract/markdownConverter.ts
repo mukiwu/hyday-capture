@@ -27,7 +27,21 @@ export async function loadMarkdownConverter(): Promise<MarkdownConverter> {
 export async function markdownFrom(page: Document, url: string): Promise<string> {
   const convert = await loadMarkdownConverter()
   prepareVideos(page, url)
+  unwrapLinkedImages(page)
   return convert(page.body.innerHTML, url)
+}
+
+/**
+ * 拆掉只包著圖片的連結。
+ *
+ * Hyday 讀 `[![](x.jpg)](url)` 時圖片會顯示成空白（2026-07-26 FB 與 X 實測）。那層連結多半是
+ * 平台的照片檢視頁，還帶追蹤參數，圖片本身才是內容。連結裡還有文字時是有意義的連結，不動
+ */
+function unwrapLinkedImages(page: Document): void {
+  for (const a of page.querySelectorAll('a')) {
+    const onlyImages = a.querySelector('img') && !a.textContent?.trim() && !a.querySelector('video, audio, iframe')
+    if (onlyImages) a.replaceWith(...a.childNodes)
+  }
 }
 
 export function parseHtml(html: string): Document {

@@ -13,7 +13,6 @@ export {
   extensionForContentType,
   findRemoteImageUrls,
   rewriteImageUrls,
-  unwrapLinkedImages,
 } from './imageAssets'
 export { detectNoteType } from './noteType'
 export {
