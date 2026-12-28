@@ -228,6 +228,12 @@ describe('抽取器跳脫過的圖片網址', () => {
     expect(rewriteImageUrls(code, { 'https://example.com/a.png?`': 'a.png' })).toBe(code)
   })
 
+  it('反斜線後面的行內程式碼同樣不改寫', () => {
+    const code = '\\\\`![](https://example.com/a.png)`'
+    expect(findRemoteImageUrls(code)).toEqual([])
+    expect(rewriteImageUrls(code, { 'https://example.com/a.png': 'a.png' })).toBe(code)
+  })
+
   it('行內程式碼裡的範例不下載也不改寫，跳脫的反引號不算程式碼', () => {
     const url = 'https://example.com/a%60.png'
     const code = `寫法是 \`![](${url})\` 這樣`

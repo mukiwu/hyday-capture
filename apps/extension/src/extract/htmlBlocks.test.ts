@@ -19,6 +19,10 @@ describe('splitLineBreaks', () => {
     ['引言', '<blockquote>甲<br>乙</blockquote>', '> 甲\n> \n> 乙'],
     ['自己打的清單', '<p>用起來：<br>- 第一項<br>- <b>第二</b>項</p>', '用起來：\n\n- 第一項\n- **第二**項'],
     ['自己打的編號', '<p>步驟<br>1. 甲<br>2. 乙</p>', '步驟\n\n1. 甲\n2. 乙'],
+    ['只有圖片的清單', '<p>截圖<br>- <img src="/a.png"><br>- <img src="/b.png"></p>', '截圖\n\n- ![](/a.png)\n- ![](/b.png)'],
+    ['分隔用的符號、單獨的編號與圖說', '<p>甲<br>- <br>* * *<br>1. <br>乙<br><img src="/a.png"> - 圖說</p>', '甲\n\n\\-\n\n\\* \\* \\*\n\n1.\n\n乙\n\n![](/a.png) - 圖說'],
+    ['項目是程式碼符號的清單', '<p>運算子<br>- <code>++</code><br>- <code>--</code></p>', '運算子\n\n- `++`\n- `--`'],
+    ['以程式碼開頭的內容', '<p>用法<br><code>- x</code> 是負號<br>-1 不是清單</p>', '用法\n\n`- x` 是負號\n\n\\-1 不是清單'],
     ['圖片與文字', '<p>甲<br><img src="/a.png" alt="圖"><br>乙</p>', '甲\n\n![圖](/a.png)\n\n乙'],
   ])('%s裡的換行拆成段落', async (_name, html, expected) => {
     expect(await convert(html)).toBe(expected)
