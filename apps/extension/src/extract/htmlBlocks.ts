@@ -106,8 +106,8 @@ function asList(paragraph: Element): void {
   const marker = /^\s*(?:[-*+]|(\d{1,3})\.)\s+/.exec(first?.data ?? '')
   // 程式碼開頭的符號是內容，不是清單
   if (!first || !marker || first.parentElement?.closest('code')) return
-  const media = paragraph.querySelector(MEDIA)
-  // 圖片後面的符號是圖說，只有符號的一行是分隔線或單獨的編號
+  // 圖片後面的符號是圖說，只有符號的一行是分隔線或單獨的編號；程式碼裡的符號算內容
+  const media = paragraph.querySelector(`${MEDIA}, code`)
   if (media ? media.compareDocumentPosition(first) & 4 /* FOLLOWING */ : !/[^\s\-*+]/.test(paragraph.textContent!.replace(marker[0], ''))) return
   first.data = first.data.slice(marker[0].length)
   const list = paragraph.ownerDocument.createElement(marker[1] ? 'ol' : 'ul')
