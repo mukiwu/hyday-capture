@@ -48,6 +48,21 @@ describe('convertVideoEmbedsToMarkdown', () => {
     ).toBe('https://www.youtube.com/watch?v=aR97E7aKEgg&t=65')
   })
 
+  it('抽取器換成圖片語法的 YouTube 內嵌影片，還原成單獨一行的 canonical 裸網址', () => {
+    expect(
+      convertVideoEmbedsToMarkdown(
+        '前文\n\n![](https://www.youtube.com/watch?v=aR97E7aKEgg)\n\n中段 ![示範](https://youtu.be/aR97E7aKEgg?t=65 "標題") 後文',
+      ),
+    ).toBe(
+      '前文\n\nhttps://www.youtube.com/watch?v=aR97E7aKEgg\n\n中段 \nhttps://www.youtube.com/watch?v=aR97E7aKEgg&t=65\n 後文',
+    )
+  })
+
+  it('一般圖片與 YouTube 縮圖維持圖片語法', () => {
+    const input = '![圖](https://example.com/a.png)\n![縮圖](https://i.ytimg.com/vi/aR97E7aKEgg/hq720.jpg)'
+    expect(convertVideoEmbedsToMarkdown(input)).toBe(input)
+  })
+
   it('HTTP、非 MP4 與只有 type 提示的來源維持原 HTML', () => {
     const input = [
       '<video src="http://cdn.example.com/insecure.mp4"></video>',

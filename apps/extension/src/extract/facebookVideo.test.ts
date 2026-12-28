@@ -77,6 +77,19 @@ describe('videoFromScriptJson', () => {
     })
   })
 
+  it('同一支影片有好幾份資料、其中一份是空的時，仍取得說明、作者與發布時間', () => {
+    const empty = { id: '42', creation_story: { comet_sections: {} } }
+    const authorOnly = { attachments: [{ media: { id: '42' } }], actors: [{ name: '作者名' }] }
+    const expected = {
+      caption: '說明',
+      author: '作者名',
+      published: new Date(1789635022 * 1000).toISOString(),
+    }
+    expect(videoFromScriptJson([story('42', '說明'), empty], '42')).toEqual(expected)
+    expect(videoFromScriptJson([empty, story('42', '說明')], '42')).toEqual(expected)
+    expect(videoFromScriptJson([story('42', '說明'), authorOnly], '42')).toEqual(expected)
+  })
+
   it('JSON 裡是別支 Reel 時不誤用', () => {
     expect(videoFromScriptJson({ data: story('other', '別人的') }, '42')).toBeUndefined()
   })

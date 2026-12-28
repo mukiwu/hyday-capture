@@ -1,0 +1,37 @@
+import type { DefuddleOptions, DefuddleResponse } from 'defuddle/full'
+
+/**
+ * Defuddle 在 X 頁面抓不到貼文時，會把貼文網址送到第三方的 fxtwitter。
+ * PRIVACY.md 承諾不傳送資料到第三方，因此直接拒絕；Defuddle 會改用 X 官方的 oEmbed。
+ */
+const fetchWithoutThirdParty: typeof fetch = async (input, init) => {
+  const url = new URL(input instanceof Request ? input.url : input, location.href)
+  if (/(^|\.)fxtwitter\.com$/i.test(url.hostname)) {
+    throw new Error('不將貼文網址傳送到第三方服務')
+  }
+  return fetch(input, init)
+}
+
+/**
+ * Defuddle 的唯一入口，以動態 import 延後載入。
+ *
+ * 必須是 `defuddle/full`：markdown 轉換器（內部走 turndown）只打包在 full 入口，
+ * core 入口的型別同樣接受 markdown: true 但執行時直接忽略，落地會變成一坨 HTML
+ * （2026-07-26 踩過：Substack 與 X 擷取回來的全文是單行 HTML，段落是 <br>）。
+ * 轉換需要全域 document.implementation.createHTMLDocument，content script 有。
+ *
+ * parseAsync 而不是 parse：站台專屬 extractor 的非同步路徑只有這支跑得到
+ * （YouTube 的字幕就在那條，同步 parse 抽出來的正文是空的）。沒有非同步
+ * extractor 的站，parseAsync 的行為等同 parse，不會多花時間
+ */
+export async function parseWithDefuddle(
+  document: Document,
+  options: Pick<DefuddleOptions, 'url' | 'contentSelector'>,
+): Promise<DefuddleResponse> {
+  const { default: Defuddle } = await import('defuddle/full')
+  return new Defuddle(document, {
+    ...options,
+    markdown: true, // content 直接輸出 Markdown
+    fetch: fetchWithoutThirdParty,
+  }).parseAsync()
+}

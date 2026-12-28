@@ -2,6 +2,8 @@ import { mapOutsideFences } from './fences'
 import { parseYouTubeUrl } from './youtube'
 
 const MP4_PATHNAME = /\.mp4$/i
+/** 抽取器會先把 YouTube iframe 換成圖片語法，網址不含括號，可帶 title */
+const IMAGE_SYNTAX = /!\[[^\]]*\]\(\s*<?([^\s()<>]+)>?(?:\s+"[^"]*")?\s*\)/g
 
 function decodeHtmlAttribute(value: string): string {
   return value
@@ -143,12 +145,15 @@ function convertChunk(chunk: string, sourceUrl?: string): string {
     },
   )
 
-  return out
+  return out.replace(IMAGE_SYNTAX, (whole, url: string, offset: number, input: string) => {
+    const youtube = parseYouTubeUrl(url)
+    return youtube ? standaloneLine(youtube.url, whole, offset, input) : whole
+  })
 }
 
 /**
- * 只把 Hyday 明確支援的 HTTPS MP4 轉成播放器 Markdown，並將 YouTube iframe
- * 降成 canonical 裸網址。其他影音平台或疑似影片 HTML 均保留原文。
+ * 只把 Hyday 明確支援的 HTTPS MP4 轉成播放器 Markdown，並將 YouTube 內嵌影片
+ * （iframe 或圖片語法）降成 canonical 裸網址。其他影音平台或疑似影片 HTML 均保留原文。
  */
 export function convertVideoEmbedsToMarkdown(markdown: string, sourceUrl?: string): string {
   return mapOutsideFences(markdown, (chunk) => convertChunk(chunk, sourceUrl))
