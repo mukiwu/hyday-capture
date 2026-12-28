@@ -21,8 +21,11 @@ import { BACKGROUND_STATUS_KEY, type BackgroundCaptureStatus } from '../capture/
 import {
   FETCH_IMAGE_MESSAGE,
   handleFetchImageMessage,
+  clearDownloadRules,
   type FetchImageRequest,
 } from '../net/imageFetch'
+
+void clearDownloadRules()
 
 chrome.runtime.onInstalled.addListener((details) => {
   if (details.reason === 'install') {
