@@ -21,7 +21,7 @@ const fetchWithoutThirdParty: typeof fetch = async (input, init) => {
 }
 
 /**
- * Defuddle 的唯一入口，以動態 import 延後載入。
+ * 以 Defuddle 抽取頁面的唯一入口，以動態 import 延後載入。
  *
  * 必須是 `defuddle/full`：markdown 轉換器（內部走 turndown）只打包在 full 入口，
  * core 入口的型別同樣接受 markdown: true 但執行時直接忽略，落地會變成一坨 HTML

@@ -26,7 +26,7 @@ const PAGE_GLOBALS = [
 ] as const
 
 export type Packaged = { dir: string; entry: string }
-export type Fetch = (url: string, init?: RequestInit) => Promise<Response>
+type Fetch = (url: string, init?: RequestInit) => Promise<Response>
 
 export async function packageExtension(): Promise<Packaged> {
   const dir = await mkdtemp(join(tmpdir(), 'hyday-capture-'))

@@ -28,6 +28,7 @@ describe('parseYouTubeUrl', () => {
   it('拒絕播放清單與非 YouTube URL', () => {
     expect(parseYouTubeUrl('https://www.youtube.com/playlist?list=PL123')).toBeNull()
     expect(parseYouTubeUrl('https://www.youtube.com/embed/videoseries?list=PL123')).toBeNull()
+    expect(parseYouTubeUrl('https://www.youtube.com/embed/live_stream?channel=UC123')).toBeNull()
     expect(parseYouTubeUrl('https://example.com/watch?v=aR97E7aKEgg')).toBeNull()
   })
 })
@@ -70,6 +71,13 @@ describe('youtubeChapterOutline', () => {
         '- [0:04](https://www.youtube.com/watch?v=aircAruvnKk&t=4) Introduction example',
         '- [1:07](https://www.youtube.com/watch?v=aircAruvnKk&t=67) Series preview',
       ].join('\n'),
+    )
+  })
+
+  it('章節期間沒有字幕時仍列出標題，不附時間連結', () => {
+    const transcript = ['### 片頭音樂', '', '### 開始', '', '**0:12** · 大家好。'].join('\n')
+    expect(youtubeChapterOutline(transcript, video)).toBe(
+      '- 片頭音樂\n- [0:12](https://www.youtube.com/watch?v=aircAruvnKk&t=12) 開始',
     )
   })
 
