@@ -23,6 +23,22 @@ const fetchFor = (pageUrl: string): typeof fetch => async (input, init) => {
 }
 
 /**
+ * X 貼文不存別人的留言，原作者接續的串文仍會保留。
+ *
+ * Defuddle 把頁面上第一則當成主要貼文。正在看的是一則回覆時，第一則是別人的貼文，
+ * 關閉留言會漏掉正在看的那一則，所以只在對話開頭到這一則都是同一位作者時關閉
+ */
+function withoutReplies(document: Document, pageUrl: string): boolean {
+  const { hostname, pathname } = new URL(pageUrl)
+  const [, author, id] = /^\/(\w+)\/status\/(\d+)/.exec(pathname) ?? []
+  if (!X_HOST.test(hostname) || !author) return false
+  const posts = Array.from(document.querySelectorAll('article')).filter((post) => !post.parentElement?.closest('article'))
+  const linksTo = (post: Element, path: string) => post.querySelector(`a[href*="/${path}" i]`) !== null
+  const current = posts.findIndex((post) => linksTo(post, `status/${id}`))
+  return current >= 0 && posts.slice(0, current + 1).every((post) => linksTo(post, `${author}/status/`))
+}
+
+/**
  * 以 Defuddle 抽取頁面的唯一入口，以動態 import 延後載入。
  *
  * 必須是 `defuddle/full`：markdown 轉換器（內部走 turndown）只打包在 full 入口，
@@ -38,7 +54,11 @@ export async function parseWithDefuddle(
   options: { url: string } & Pick<DefuddleOptions, 'contentSelector'>,
 ): Promise<DefuddleResponse> {
   const { default: Defuddle } = await import('defuddle/full')
-  const defuddle = new Defuddle(document, { ...options, fetch: fetchFor(options.url) })
+  const defuddle = new Defuddle(document, {
+    ...options,
+    fetch: fetchFor(options.url),
+    ...(withoutReplies(document, options.url) && { includeReplies: false }),
+  })
   const result = await defuddle.parseAsync()
   // 不用 markdown: true 一次轉完：清單的嵌入要在還是 HTML 時移除，轉換器與 Defuddle 內部的是同一個
   const toMarkdown = await loadMarkdownConverter()
