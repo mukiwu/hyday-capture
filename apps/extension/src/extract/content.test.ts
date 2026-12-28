@@ -693,10 +693,11 @@ describe('打包後的 content script', () => {
 
     it('合併儲存格表格裡的程式碼有空行時，仍留在表格內', async () => {
       const markdown = await select(
-        '<div id="pick"><table><tbody><tr><td colspan="2"><pre>a\n\n[x](javascript:run())</pre></td></tr></tbody></table></div>',
+        '<div id="pick"><table><tbody><tr><td colspan="2"><pre>a\n\n[x](javascript:run())</pre><code>b\n\nc</code></td></tr></tbody></table></div>',
         all,
       )
       expect(markdown).toContain('a&#10;&#10;[x]')
+      expect(markdown).toMatch(/b +c/)
     })
 
     it('沒有原始寫法的公式照常轉換，不會變成標籤', async () => {
