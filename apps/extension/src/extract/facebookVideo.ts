@@ -11,6 +11,7 @@
  * 2. 在 Reel 牆上滑到下一支時網址會換、script 不會跟著換，只能讀畫面上那張卡片
  */
 
+import { isEditable } from './editable'
 import { clean, type Source } from './source'
 
 const FACEBOOK_HOST = /(^|\.)facebook\.com$/i
@@ -253,8 +254,8 @@ async function fromCard(document: Document): Promise<FacebookVideo | undefined> 
   }
   if (!card) return { author }
 
-  const more = Array.from(card.querySelectorAll<HTMLElement>('[role="button"]')).find((el) =>
-    /^(查看更多|See more)$/.test(el.innerText.trim()),
+  const more = Array.from(card.querySelectorAll<HTMLElement>('[role="button"]')).find(
+    (el) => /^(查看更多|See more)$/.test(el.innerText.trim()) && !isEditable(el),
   )
   if (more) {
     more.click()

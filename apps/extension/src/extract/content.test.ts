@@ -225,6 +225,61 @@ describe('打包後的 content script', () => {
     expect(response.data.contentMarkdown).not.toMatch(/youtube|!\[|<iframe/)
   })
 
+  describe('頁面上有使用者可以編輯的內容', () => {
+    const TEXT = '第一行\n\n第二行<br>第三行<img src="https://example.com/a.png" srcset="https://example.com/a.png 1x">'
+    const LAZY = '<p><img alt="圖" src="data:image/gif;base64,R0lGOD"><noscript><img alt="圖" src="https://example.com/a.png"></noscript></p>'
+    const PRE = 'style="white-space: pre-wrap;"'
+    const paragraph = '<p>這是示範文章的段落，用來讓擷取器判斷正文範圍，內容足夠長才會被當成文章。</p>'.repeat(6)
+
+    it.each([
+      ['contenteditable', `<div id="editor" contenteditable="true" ${PRE}>${TEXT}${LAZY}</div>`],
+      ['空的 contenteditable', `<div id="editor" contenteditable ${PRE}>${TEXT}</div>`],
+      ['plaintext-only', `<div id="editor" contenteditable="plaintext-only" ${PRE}>${TEXT}</div>`],
+      ['編輯器裡不可編輯的部分', `<div id="editor" contenteditable="true"><div contenteditable="false" ${PRE}>${TEXT}</div></div>`],
+      ['textarea', `<textarea id="editor" ${PRE}>第一行\n\n第二行</textarea>`],
+      ['role=textbox', `<div id="editor" role="textbox" ${PRE}>${TEXT}</div>`],
+      ['designMode', `<div id="editor" ${PRE}>${TEXT}</div>`],
+      [
+        '編輯器本身就是貼文',
+        `<article id="editor" contenteditable="true" ${PRE}><a href="/post">1 分鐘</a>${TEXT}${'夠長的貼文內容。'.repeat(20)}</article>`,
+      ],
+    ])('%s：擷取整頁或選取內容時完全不改動', async (name, editor) => {
+      for (const type of ['HYDAY_EXTRACT', 'HYDAY_EXTRACT_SELECTION'] as const) {
+        const changes: string[] = []
+        const response = await extractFromPage(packaged, {
+          url: 'https://example.com/post',
+          html: `<html><head><title>示範文章</title></head><body><main><div id="text">${paragraph}</div>${editor}</main></body></html>`,
+          fetch: async () => new Response(''),
+          message: { type },
+          prepare: (window) => {
+            if (name === 'designMode') Object.assign(window.document, { designMode: 'on' })
+            new window.MutationObserver((records) => {
+              for (const record of records) changes.push(`${record.type} ${record.attributeName ?? ''}`)
+            }).observe(window.document.getElementById('editor')!, {
+              subtree: true,
+              childList: true,
+              characterData: true,
+              attributes: true,
+            })
+            window.getSelection()!.selectAllChildren(window.document.getElementById('text')!)
+          },
+        })
+        expect(response.ok).toBe(true)
+        expect(changes, type).toEqual([])
+      }
+    })
+
+    it('一般內容的分段不受影響', async () => {
+      const response = await extractFromPage(packaged, {
+        url: 'https://example.com/post',
+        html: `<html><head><title>示範文章</title></head><body><article>${paragraph}<div ${PRE}>甲段\n\n乙段</div><p>丙<br>丁</p></article>
+          <div contenteditable="true" ${PRE}>草稿一\n\n草稿二</div></body></html>`,
+        fetch: async () => new Response(''),
+      })
+      expect(response).toMatchObject({ ok: true, data: { contentMarkdown: expect.stringMatching(/甲段\n\n乙段\n\n丙\n\n丁/) } })
+    })
+  })
+
   it('文章裡有網址無效的嵌入時，照常擷取文章', async () => {
     const paragraph = '<p>這是示範文章的段落，用來讓擷取器判斷正文範圍，內容足夠長才會被當成文章。</p>'.repeat(6)
     const response = await extractFromPage(packaged, {
