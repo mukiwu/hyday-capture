@@ -101,9 +101,10 @@ export function splitLineBreaks(page: Document): void {
 }
 
 function asList(paragraph: Element): void {
-  const marker = /^\s*(?:[-*+]|(\d{1,3})\.)\s+(?=\S)/.exec(paragraph.textContent ?? '')
   const first = paragraph.ownerDocument.createTreeWalker(paragraph, 4 /* NodeFilter.SHOW_TEXT */).nextNode() as Text | null
-  if (!marker || !first?.data.startsWith(marker[0])) return
+  const marker = /^\s*(?:[-*+]|(\d{1,3})\.)\s+/.exec(first?.data ?? '')
+  // 程式碼開頭的符號是內容，不是清單
+  if (!first || !marker || first.parentElement?.closest('code')) return
   first.data = first.data.slice(marker[0].length)
   const list = paragraph.ownerDocument.createElement(marker[1] ? 'ol' : 'ul')
   if (marker[1]) list.setAttribute('start', marker[1])

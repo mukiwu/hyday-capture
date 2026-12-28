@@ -2,6 +2,7 @@
 // @vitest-environment-options {"settings": {"disableIframePageLoading": true}}
 import { describe, expect, it } from 'vitest'
 import { normalizeExtractedMarkdown } from './contentExtraction'
+import { splitLineBreaks } from './htmlBlocks'
 import { markdownFrom, parseHtml } from './markdownConverter'
 
 const convert = async (html: string) =>
@@ -21,6 +22,12 @@ describe('內嵌影片', () => {
   ])('%s 自成一個段落', async (_name, html, expected) => {
     expect(await convert(`<p>前文 ${html} 後文</p>`)).toBe(`前文\n\n${expected}\n\n後文`)
     expect(await convert(`<div>前文</div>${html}<p>後文</p>`)).toBe(`前文\n\n${expected}\n\n後文`)
+  })
+
+  it('作者自己打的清單裡只留連結', async () => {
+    const page = parseHtml(`<p>影片<br>- ${FRAME}<br>- 說明</p>`)
+    splitLineBreaks(page)
+    expect(normalizeExtractedMarkdown(await markdownFrom(page, 'https://example.com/'))).toBe(`影片\n\n- [${YOUTUBE}](${YOUTUBE})\n- 說明`)
   })
 
   it('表格與清單裡只留連結，不打斷版面', async () => {
