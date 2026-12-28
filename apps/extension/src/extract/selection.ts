@@ -27,7 +27,7 @@ const CHECKED_URLS = 'a[href], img[src], source[src], iframe[src], video[src], a
 const WRAPPERS = 'ul, ol, table, thead, tbody, tr, a, strong, b, em, i, code, del, s'
 /** 沒有對應的 Markdown，或是使用者看不到的內容 */
 const DROPPED =
-  'script, style, noscript, template, svg, select, textarea, object, embed, base, link, meta, ' +
+  'script, style, title, noscript, template, svg, select, textarea, object, embed, base, link, meta, ' +
   'xmp, noembed, noframes, plaintext, mglyph, malignmark, .cm-gutters'
 /** 數學式：看得見的排版與給輔助工具讀的原始寫法放在一起，兩者要一起選到 */
 const FORMULA = '.katex, mjx-container'
