@@ -2,9 +2,7 @@
  * 擷取管線：抓分頁 → content script 用 Defuddle 抽取 → 排成原料檔 → 落檔到 clippings。
  *
  * 各入口（工具列 popup、右鍵、快捷鍵、選取）都走 buildRawClipping，產出一致。
- * 這裡刻意不做整理：模板、概念標籤與 AI 都移交 hyday app 端（見 ADR 0002 改寫版），
- * 所以管線裡沒有 loadTemplates／scanTagVocabulary／requestSelectors，那些模組留在
- * repo 等 app 端接手時搬運。
+ * 這裡刻意不做整理：模板、概念標籤與 AI 都由 hyday app 端負責（見 ADR 0002 改寫版）。
  */
 import { buildRawClipping, youtubeCollectionKind, type ExtractedContent } from '@hyday-capture/organize-engine'
 import { getVaultDirHandle } from '../storage/dirHandle'

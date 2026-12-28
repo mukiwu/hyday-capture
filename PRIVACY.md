@@ -1,6 +1,6 @@
 # Hyday Capture 隱私權政策
 
-最後更新日期：2026-08-20
+最後更新日期：2026-12-28
 
 Hyday Capture 是一個把網頁擷取成 Markdown 筆記並存進你本機資料夾的 Chrome 擴充功能，所有處理都在你的裝置上完成
 
@@ -21,7 +21,7 @@ Hyday Capture 是一個把網頁擷取成 Markdown 筆記並存進你本機資�
 ## 儲存在本機的設定
 
 - 你選擇的 vault 資料夾位置：以瀏覽器的 File System Access 授權形式存在本機，隨時可在設定頁更換或由瀏覽器收回授權
-- 筆記模板：存在瀏覽器的 chrome.storage.local，只在你的裝置上
+- 右鍵選單與快捷鍵的擷取結果：暫存在瀏覽器的 chrome.storage.session，用來在彈出視窗顯示進度，關閉瀏覽器後清除
 
 ## 不會做的事
 
@@ -34,7 +34,7 @@ Hyday Capture 是一個把網頁擷取成 Markdown 筆記並存進你本機資�
 
 - 存取所有網站：擷取功能必須能在你想收藏的任何網頁上運作，並代替頁面下載圖片，除此之外不做任何事
 - declarativeNetRequestWithHostAccess：只在你主動擷取時，暫時替單一圖片下載附上原文章的網站 origin，下載完成立即移除規則
-- storage：在本機保存你的模板設定
+- storage：在本機暫存擷取進度與結果，供彈出視窗顯示
 - contextMenus：提供右鍵選單的擷取入口
 
 ## 聯絡方式

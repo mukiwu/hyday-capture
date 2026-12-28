@@ -34,17 +34,6 @@ export type ExtractResponse =
   | { ok: true; data: ExtractedContent }
   | { ok: false; error: string }
 
-/** issue #4：模板引擎的 CSS selector 取值走這個訊息，向頁面要指定 selector 的內容 */
-export type SelectorsMessage = {
-  type: 'HYDAY_EXTRACT_SELECTORS'
-  selectors: string[]
-  selectorsHtml: string[]
-}
-export type SelectorsData = {
-  selectors: Record<string, string>
-  selectorsHtml: Record<string, string>
-}
-
 function clean(s: string | null | undefined): string | undefined {
   const t = s?.trim()
   return t ? t : undefined
@@ -252,7 +241,6 @@ async function parsePage(): Promise<ParsedPage> {
   return parseNativePage()
 }
 
-
 async function extract(): Promise<ExtractedContent> {
   const page = await parsePage()
   return {
@@ -261,36 +249,10 @@ async function extract(): Promise<ExtractedContent> {
   }
 }
 
-/** issue #4：取模板引用到的 CSS selector 的純文字與 HTML，交給引擎的 {{selector:...}} 變數 */
-async function extractSelectors(message: Record<string, unknown>): Promise<SelectorsData> {
-  const wantText = Array.isArray(message.selectors) ? (message.selectors as string[]) : []
-  const wantHtml = Array.isArray(message.selectorsHtml) ? (message.selectorsHtml as string[]) : []
-  const selectors: Record<string, string> = {}
-  const selectorsHtml: Record<string, string> = {}
-  for (const css of wantText) {
-    try {
-      const el = document.querySelector(css)
-      if (el) selectors[css] = (el.textContent ?? '').trim()
-    } catch {
-      // 無效的 selector 跳過
-    }
-  }
-  for (const css of wantHtml) {
-    try {
-      const el = document.querySelector(css)
-      if (el) selectorsHtml[css] = el.innerHTML
-    } catch {
-      // 無效的 selector 跳過
-    }
-  }
-  return { selectors, selectorsHtml }
-}
-
 /**
  * 只擷取使用者在頁面上「選取的內容」，而非整頁。
  * 讀 window.getSelection() 取選取範圍的純文字當正文，metadata 沿用頁面本身
- * （標題用 document.title、來源用當前網址）。v1 選取內容以純文字落檔，夠乾淨也零相依；
- * 更保留格式的 HTML→Markdown 轉換屬整理引擎的 filter 職責，不在這支重造。
+ * （標題用 document.title、來源用當前網址）。選取內容以純文字落檔
  */
 async function extractSelection(): Promise<ExtractedContent> {
   const selection = window.getSelection()
@@ -310,7 +272,6 @@ async function extractSelection(): Promise<ExtractedContent> {
 const handlers: Record<string, (message: Record<string, unknown>) => Promise<unknown>> = {
   HYDAY_EXTRACT: extract,
   HYDAY_EXTRACT_SELECTION: extractSelection,
-  HYDAY_EXTRACT_SELECTORS: extractSelectors,
 }
 
 chrome.runtime.onMessage.addListener(
