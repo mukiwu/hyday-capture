@@ -41,6 +41,8 @@ let restricted: string | undefined
 let injections: number
 /** 右鍵擷取連結時，分頁載入後轉到的網址 */
 let redirect: string | undefined
+/** 讀取文字時遇到轉址而中斷的次數，Infinity 表示頁面一直不回應 */
+let interrupted: number
 let files: Map<string, string>
 const FACEBOOK_PAGE = 'https://www.facebook.com/demo.page'
 const facebookHtml = `<html><body><div role="main"><div role="article"><div data-ad-rendering-role="profile_name"><h3><a href="/demo.page">示範作者</a></h3></div>
@@ -104,7 +106,11 @@ function installChrome(activeUrl: string): void {
     // 依打包後的權限提供，少了權限時和真實瀏覽器一樣無法載入
     scripting: manifest.permissions.includes('scripting') && {
       executeScript: async ({ target, files, func }: { target: { tabId: number }; files?: string[]; func?: () => string }) => {
-        if (func) return [{ result: html.replace(/<[^>]+>/g, '').trim() }]
+        if (func) {
+          if (interrupted === Infinity) return new Promise(() => {})
+          if (interrupted-- > 0) throw new Error('Frame with ID 0 was removed.')
+          return [{ result: html.replace(/<[^>]+>/g, '').trim() }]
+        }
         expect(files).toEqual([CONTENT_SCRIPT_FILE])
         if (restricted) throw new Error(restricted)
         injected.add(target.tabId)
@@ -203,6 +209,7 @@ beforeEach(() => {
   restricted = undefined
   injections = 0
   redirect = undefined
+  interrupted = 0
   files = new Map()
   fetched = []
   openedTabs = []
@@ -280,6 +287,34 @@ it.each(['', '載入中請稍候'])('右鍵擷取的連結先顯示「%s」時�
   setTimeout(() => (html = readable), 1_200)
   expect(await result).toBeUndefined()
   expect([...files.values()].join()).toContain('中段文字')
+})
+
+it('等待期間遇到轉址時重新等待，不擷取載入中的畫面', async () => {
+  html = '<html><body>載入中請稍候</body></html>'
+  interrupted = 1
+  const result = entries['右鍵擷取連結']!('https://example.com/post')
+  await vi.waitFor(() => expect(openedTabs).toHaveLength(1))
+  setTimeout(() => (html = articleHtml), 1_200)
+  expect(await result).toBeUndefined()
+  expect([...files.values()].join()).toContain('中段文字')
+})
+
+it('連結頁面一直讀不到文字時，等 8 秒後仍繼續擷取', async () => {
+  html = articleHtml
+  interrupted = Infinity
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+  try {
+    let finished = false
+    const result = entries['右鍵擷取連結']!('https://example.com/post').finally(() => (finished = true))
+    await vi.advanceTimersByTimeAsync(7_900)
+    expect(finished).toBe(false)
+    await vi.advanceTimersByTimeAsync(2_000)
+    vi.useRealTimers()
+    expect(await result).toBeUndefined()
+    expect([...files.values()].join()).toContain('中段文字')
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 it('右鍵擷取信箱這類不是網頁的連結時，立即說明不支援', async () => {

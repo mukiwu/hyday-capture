@@ -198,25 +198,37 @@ function waitForTabComplete(tabId: number, timeoutMs = 15000): Promise<void> {
 /**
  * 許多網頁載入完成後才以程式顯示正文或轉址，等文字一段時間沒有變化才擷取。
  * 背景分頁的計時器會被瀏覽器放慢，載入中的說明文字可能停留一秒以上。
- * 讀不到頁面時不處理，由擷取時說明原因
+ * 沒有存取權或無法載入的頁面不等，由擷取時說明原因
  */
 async function waitForContent(tabId: number): Promise<void> {
   const deadline = Date.now() + CONTENT_SETTLE_LIMIT_MS
-  let previous: string | undefined
+  const remaining = () => Math.max(0, deadline - Date.now())
+  let previous = ''
   let unchanged = 0
-  while (Date.now() < deadline) {
-    // 轉址後的頁面可能一直載不完，載入程式會跟著等，所以要另外計時
+  while (remaining() > 0) {
     const text = await Promise.race([
-      chrome.scripting
-        .executeScript({ target: { tabId }, func: () => document.body?.innerText.trim() ?? '' })
-        .then(([frame]) => frame?.result ?? '', () => undefined),
-      delay(deadline - Date.now()).then(() => undefined),
+      readText(tabId),
+      // 轉址後的頁面可能一直載不完，載入程式會跟著等，所以要另外計時
+      delay(remaining()).then(() => undefined),
     ])
     if (text === undefined) return
     unchanged = text && text === previous ? unchanged + 1 : 0
     if (unchanged === CONTENT_SETTLED_CHECKS) return
     previous = text
-    await delay(CONTENT_CHECK_INTERVAL_MS)
+    await delay(Math.min(CONTENT_CHECK_INTERVAL_MS, remaining()))
+  }
+}
+
+/** 頁面目前的文字，正在轉址時回空字串。沒有存取權或分頁已關閉時回 undefined */
+async function readText(tabId: number): Promise<string | undefined> {
+  try {
+    const [frame] = await chrome.scripting.executeScript({
+      target: { tabId },
+      func: () => document.body?.innerText.trim() ?? '',
+    })
+    return frame?.result ?? ''
+  } catch (err) {
+    return /cannot access|cannot be scripted|error page|no tab|tab was closed/i.test(String(err)) ? undefined : ''
   }
 }
 
