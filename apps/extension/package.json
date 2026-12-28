@@ -12,7 +12,8 @@
   },
   "dependencies": {
     "@hyday-capture/organize-engine": "workspace:*",
-    "defuddle": "^0.19.13"
+    "defuddle": "^0.19.13",
+    "tldts": "^7.6.10"
   },
   "devDependencies": {
     "@crxjs/vite-plugin": "^2.7.1",

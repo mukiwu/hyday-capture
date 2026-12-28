@@ -8,6 +8,8 @@
  * 訊息通道只能帶 JSON，所以位元組用 base64 過橋。
  */
 
+import { hostUrlRegex, isLocalUrl, LOCAL_URL_REGEXES, loginDomains } from './imageAccess'
+
 export const FETCH_IMAGE_MESSAGE = 'HYDAY_FETCH_IMAGE'
 
 /** 單張圖的大小上限，避免一張大圖把 vault 撐大或把訊息通道塞爆 */
@@ -32,81 +34,86 @@ export type ImageBytes = {
 /** 落檔流程只認這個形狀，兩個環境各自注入自己那條路 */
 export type ImageFetcher = (url: string, sourceUrl?: string) => Promise<ImageBytes>
 
-// Session rule 只活到瀏覽器關閉或擴充更新；每張圖各用一個 id，避免兩個入口同時擷取時
-// 互相拆掉對方的規則。實際規則仍會在單張下載完成後立刻移除。
-let nextReferrerRuleId = 40_000
+/** 單張圖的等待上限，圖片逐張下載，一張沒有回應時不能擋住後面的圖 */
+const DOWNLOAD_TIMEOUT_MS = 30_000
 
-function sourceOrigin(sourceUrl: string | undefined): string | undefined {
-  if (!sourceUrl) return undefined
+function webUrl(url: string | undefined): URL | undefined {
   try {
-    const parsed = new URL(sourceUrl)
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return undefined
-    return `${parsed.origin}/`
+    const parsed = new URL(url ?? '')
+    return /^https?:$/.test(parsed.protocol) ? parsed : undefined
   } catch {
     return undefined
   }
 }
 
-function exactUrlRegex(url: string): string {
-  const canonical = new URL(url).href
-  return `^${canonical.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`
-}
+const RULE_IDS = [40_000, 40_001, 40_002, 40_003, 40_004, 40_005, 40_006]
 
 /**
- * 有些 CDN（少數派實測）會拒絕 extension-origin 的裸 fetch，但接受來源網站的 Referer。
- * Fetch API 不允許程式直接設定 Referer，所以用 Chrome 官方的 session DNR rule，只套在：
- * 本 extension 發起、沒有 tab 的 service worker XHR、而且 URL 完全相等的這一個請求。
+ * 只在下載一張圖的期間生效，而且只影響本擴充功能沒有分頁的請求，也就是 service worker 自己的下載。
+ * 轉址之後的請求同樣受限，fetch 本身做不到這一點。
  */
-async function withSourceReferrer<T>(
-  url: string,
-  sourceUrl: string | undefined,
-  request: () => Promise<T>,
-): Promise<T> {
-  const referer = sourceOrigin(sourceUrl)
-  const dnr = chrome.declarativeNetRequest
-  if (!referer || !dnr?.updateSessionRules) return request()
-
-  const ruleId = nextReferrerRuleId++
-  const rule = {
-    id: ruleId,
+function downloadRules(image: URL, page: URL | undefined): chrome.declarativeNetRequest.Rule[] {
+  type Rule = chrome.declarativeNetRequest.Rule
+  const ownDownloads = {
+    initiatorDomains: [chrome.runtime.id],
+    resourceTypes: ['xmlhttprequest' as chrome.declarativeNetRequest.ResourceType],
+    tabIds: [chrome.tabs.TAB_ID_NONE],
+  }
+  const rules: Omit<Rule, 'id'>[] = LOCAL_URL_REGEXES.map((regexFilter) => ({
     priority: 1,
+    action: { type: 'block' as chrome.declarativeNetRequest.RuleActionType },
+    condition: { ...ownDownloads, regexFilter },
+  }))
+  if (!page) return withIds(rules)
+  // 使用者擷取的網頁本身就在這個位址時，圖片照常下載
+  if (isLocalUrl(page)) {
+    rules.push({
+      priority: 2,
+      action: { type: 'allow' as chrome.declarativeNetRequest.RuleActionType },
+      condition: { ...ownDownloads, regexFilter: hostUrlRegex(page) },
+    })
+  }
+  // 有些 CDN（少數派實測）拒絕沒有來源的下載。Fetch API 不能直接設定 Referer，只能用規則
+  rules.push({
+    priority: 3,
     action: {
       type: 'modifyHeaders' as chrome.declarativeNetRequest.RuleActionType,
       requestHeaders: [
         {
           header: 'Referer',
           operation: 'set' as chrome.declarativeNetRequest.HeaderOperation,
-          value: referer,
+          value: `${page.origin}/`,
         },
       ],
     },
-    condition: {
-      regexFilter: exactUrlRegex(url),
-      initiatorDomains: [chrome.runtime.id],
-      resourceTypes: [
-        'xmlhttprequest' as chrome.declarativeNetRequest.ResourceType,
-      ],
-      tabIds: [chrome.tabs.TAB_ID_NONE],
-    },
-  } satisfies chrome.declarativeNetRequest.Rule
-
-  try {
-    await dnr.updateSessionRules({ removeRuleIds: [ruleId], addRules: [rule] })
-  } catch (err) {
-    // 規則建不起來時仍試原本的裸 fetch；沒有防盜連的網站不該跟著壞掉。
-    console.warn('[hyday-capture] 無法替圖片請求帶來源頁，改用一般下載', err)
-    return request()
+    condition: { ...ownDownloads, regexFilter: hostUrlRegex(image) },
+  })
+  const domains = loginDomains(image, page)
+  if (domains.length > 0) {
+    // 帶登入狀態的下載轉址到其他網站時，不帶那個網站的登入狀態
+    rules.push({
+      priority: 3,
+      action: {
+        type: 'modifyHeaders' as chrome.declarativeNetRequest.RuleActionType,
+        requestHeaders: [{ header: 'Cookie', operation: 'remove' as chrome.declarativeNetRequest.HeaderOperation }],
+      },
+      condition: { ...ownDownloads, excludedRequestDomains: domains },
+    })
   }
+  return withIds(rules)
+}
 
+function withIds(rules: Omit<chrome.declarativeNetRequest.Rule, 'id'>[]): chrome.declarativeNetRequest.Rule[] {
+  return rules.map((rule, i) => ({ ...rule, id: RULE_IDS[i]! }))
+}
+
+/** 移除下載規則。service worker 可能在下載途中被中止，所以啟動時也要呼叫一次 */
+export async function clearDownloadRules(): Promise<void> {
   try {
-    return await request()
-  } finally {
-    try {
-      await dnr.updateSessionRules({ removeRuleIds: [ruleId] })
-    } catch (err) {
-      // 規則已嚴格鎖定單一 URL 與本 extension；清理失敗不該把已下載的圖片判成失敗。
-      console.warn('[hyday-capture] 圖片來源頁暫時規則清理失敗', err)
-    }
+    await chrome.declarativeNetRequest?.updateSessionRules({ removeRuleIds: RULE_IDS })
+  } catch (err) {
+    // 規則只影響本擴充功能，清理失敗不該把已下載的圖片判成失敗
+    console.warn('[hyday-capture] 圖片下載的暫時規則清理失敗', err)
   }
 }
 
@@ -135,26 +142,58 @@ export function needsCredentialedRetry(status: number): boolean {
   return status === 401 || status === 403
 }
 
-async function readImage(
-  url: string,
-  sourceUrl?: string,
-): Promise<{ bytes: Uint8Array; contentType: string | null }> {
-  return withSourceReferrer(url, sourceUrl, async () => {
-    // 先匿名要一次。多數站台這樣就給，也不必無謂地把登入態送出去
-    let res = await fetch(url)
-    if (needsCredentialedRetry(res.status)) {
+type Downloaded = { bytes: Uint8Array; contentType: string | null }
+
+/** 規則是整個擴充功能共用的，同時只下載一張圖，兩次擷取才不會套用到對方的規則 */
+let queue: Promise<unknown> = Promise.resolve()
+
+function readImage(url: string, sourceUrl?: string): Promise<Downloaded> {
+  const download = queue.then(() => readImageAlone(url, sourceUrl))
+  queue = download.catch(() => {})
+  return download
+}
+
+async function readImageAlone(url: string, sourceUrl?: string): Promise<Downloaded> {
+  const image = webUrl(url)
+  const page = webUrl(sourceUrl)
+  if (!image) throw new Error('圖片網址無效')
+  if (isLocalUrl(image) && image.hostname !== page?.hostname) throw new Error('不下載本機或區域網路上的圖片')
+
+  let guarded = true
+  try {
+    await chrome.declarativeNetRequest.updateSessionRules({
+      removeRuleIds: RULE_IDS,
+      addRules: downloadRules(image, page),
+    })
+  } catch (err) {
+    // 規則建不起來時仍下載，但無法檢查轉址後的位址，所以不跟著轉址，也不帶登入狀態
+    console.warn('[hyday-capture] 無法建立圖片下載規則，改用一般下載', err)
+    guarded = false
+  }
+  try {
+    const init: RequestInit = {
+      redirect: guarded ? 'follow' : 'error',
+      signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
+    }
+    // 擴充功能有網站的存取權時，沒有指定 omit 就會送出該網站的 cookie
+    let res = await fetch(url, { ...init, credentials: 'omit' })
+    if (guarded && needsCredentialedRetry(res.status) && loginDomains(image, page).length > 0) {
       // 圖片鎖在登入態後面時，帶上使用者在該站既有的 cookie 再試一次。
       // Notion 實案（2026-09-06）：app.notion.com/image/ 匿名回 401
       // {"name":"UnauthorizedError"}，而使用者本人在瀏覽器裡是看得到那張圖的
-      res = await fetch(url, { credentials: 'include' })
+      res = await fetch(url, { ...init, credentials: 'include' })
     }
     if (!res.ok) throw new Error(`圖片下載失敗 ${res.status}`)
+    const contentType = res.headers.get('content-type')
+    if (/^\s*(text\/html|application\/xhtml\+xml)\b/i.test(contentType ?? '')) throw new Error('圖片網址回傳的是網頁')
     const buffer = await res.arrayBuffer()
     if (buffer.byteLength > MAX_IMAGE_BYTES) {
       throw new Error(`圖片超過 ${Math.round(MAX_IMAGE_BYTES / 1024 / 1024)}MB 上限，略過`)
     }
-    return { bytes: new Uint8Array(buffer), contentType: res.headers.get('content-type') }
-  })
+    return { bytes: new Uint8Array(buffer), contentType }
+  } finally {
+    await clearDownloadRules()
+  }
 }
 
 /** service worker 端：直接下載 */

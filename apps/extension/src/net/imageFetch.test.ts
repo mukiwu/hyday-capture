@@ -22,9 +22,9 @@ describe('圖片下載來源頁情境', () => {
         removeRuleIds?: number[]
       }) => {
         if (update.removeRuleIds) activeReferer = undefined
-        const referer = update.addRules?.[0]?.action?.requestHeaders?.find(
-          (header) => header.header.toLowerCase() === 'referer',
-        )?.value
+        const referer = update.addRules
+          ?.flatMap((rule) => rule.action?.requestHeaders ?? [])
+          .find((header) => header.header === 'Referer')?.value
         if (referer) activeReferer = referer
       },
     )
@@ -50,36 +50,8 @@ describe('圖片下載來源頁情境', () => {
       }),
     )
 
-    const handler = handleFetchImageMessage as (
-      url: string,
-      sourceUrl?: string,
-    ) => ReturnType<typeof handleFetchImageMessage>
-    const result = await handler(IMAGE_URL, SOURCE_URL)
+    const result = await handleFetchImageMessage(IMAGE_URL, SOURCE_URL)
 
-    expect(updateSessionRules).toHaveBeenCalledTimes(2)
-    expect(updateSessionRules.mock.calls[0]?.[0]).toMatchObject({
-      addRules: [
-        {
-          action: {
-            requestHeaders: [{ header: 'Referer', operation: 'set', value: SOURCE_ORIGIN }],
-          },
-          condition: {
-            initiatorDomains: ['hyday-capture-test'],
-            resourceTypes: ['xmlhttprequest'],
-            tabIds: [-1],
-          },
-        },
-      ],
-    })
-    const addedRule = updateSessionRules.mock.calls[0]?.[0].addRules?.[0] as
-      | { id?: number; condition?: { regexFilter?: string } }
-      | undefined
-    expect(addedRule?.condition?.regexFilter).toBeDefined()
-    expect(new RegExp(addedRule?.condition?.regexFilter ?? '').test(IMAGE_URL)).toBe(true)
-    expect(new RegExp(addedRule?.condition?.regexFilter ?? '').test(`${IMAGE_URL}&other=1`)).toBe(false)
-    expect(updateSessionRules.mock.calls[1]?.[0]).toMatchObject({
-      removeRuleIds: [addedRule?.id],
-    })
     expect(activeReferer).toBeUndefined()
     expect(result).toMatchObject({ ok: true, contentType: 'image/webp' })
   })
@@ -129,7 +101,7 @@ describe('圖片要登入才給的情境', () => {
 
     const result = await handleFetchImageMessage(NOTION_IMAGE, NOTION_PAGE)
 
-    expect(credentialsUsed).toEqual([undefined, 'include'])
+    expect(credentialsUsed).toEqual(['omit', 'include'])
     expect(result).toMatchObject({ ok: true, contentType: 'image/jpeg' })
   })
 
@@ -157,5 +129,44 @@ describe('圖片要登入才給的情境', () => {
 
     expect(result).toMatchObject({ ok: false })
     expect((result as { error: string }).error).toContain('403')
+  })
+
+  it('其他網站的圖片要登入時，不帶登入態重試', async () => {
+    stubChrome()
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => new Response('', { status: 401 }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const result = await handleFetchImageMessage('https://private.example.org/a.png', 'https://example.com/post')
+
+    expect(result).toMatchObject({ ok: false })
+    expect(fetchMock.mock.calls.map(([, init]) => init?.credentials)).toEqual(['omit'])
+  })
+
+  it('不連本機與區域網路，網頁本身在同一個位址時照常下載', async () => {
+    stubChrome()
+    const fetchMock = vi.fn(async () => new Response(new Uint8Array([1]), { headers: { 'content-type': 'image/png' } }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    expect(await handleFetchImageMessage('http://192.168.1.5/a.png', 'https://example.com/')).toMatchObject({ ok: false })
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(await handleFetchImageMessage('http://192.168.1.5/a.png', 'http://192.168.1.5/wiki')).toMatchObject({ ok: true })
+  })
+
+  it('回傳的是網頁時不當成圖片', async () => {
+    stubChrome()
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('<p>登入</p>', { headers: { 'content-type': 'text/html; charset=utf-8' } })))
+    expect(await handleFetchImageMessage('https://example.com/a.png', 'https://example.com/')).toMatchObject({ ok: false })
+  })
+
+  it('規則建不起來時仍匿名下載，但不跟著轉址也不帶登入態', async () => {
+    stubChrome()
+    vi.mocked(chrome.declarativeNetRequest.updateSessionRules).mockRejectedValue(new Error('失敗'))
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => new Response('', { status: 401 }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await handleFetchImageMessage(NOTION_IMAGE, NOTION_PAGE)
+
+    expect(fetchMock.mock.calls.map(([, init]) => [init?.credentials, init?.redirect])).toEqual([['omit', 'error']])
   })
 })
