@@ -6,6 +6,7 @@
  * 由使用者改用選取內容（2026-12-28 決定）。留言不存
  */
 import { hardenParagraphs } from './hardenParagraphs'
+import { isEditable } from './editable'
 import { externalUrl, tidyControls } from './facebookLinks'
 import { parseFacebookVideoUrl } from './facebookVideo'
 import { splitLineBreaks } from './htmlBlocks'
@@ -105,6 +106,12 @@ function messagesIn(article: Element): HTMLElement[] {
   return marked.filter((el) => !marked.some((other) => other !== el && other.contains(el)))
 }
 
+/** 分享的原貼文可能和分享者並列，也可能包在內層的 article 裡。留言沒有名稱與內文的標記 */
+function isShare(article: Element): boolean {
+  return nameBlocks(article).length > 1 || messagesIn(article).length > 1 ||
+    Array.from(article.querySelectorAll(ARTICLE)).some((inner) => inner.querySelector(AUTHOR) && inner.querySelector(MESSAGE))
+}
+
 /** 還沒載入網址的連結沒有 href、是 `#` 或只有參數，解析後會變成目前網址，不能拿來比對 */
 function loadedHref(a: HTMLAnchorElement): string | undefined {
   const raw = a.getAttribute('href')
@@ -119,8 +126,8 @@ function pathOf(a: HTMLAnchorElement | null | undefined): string {
 /**
  * 貼文自己的時間連結，指向哪一篇只由它決定。
  *
- * 它是名稱之後的第一個內容連結，在內文與原作者之前（2026-12-28 實測，含分享貼文）。
- * 第一個就是答案：網址還沒載入、或指向影片與照片時不再往後找。
+ * 它是名稱之後第一個指向貼文、影片或照片的連結，在內文與原作者之前（2026-12-28 實測，含分享貼文）。
+ * 沒有網址的連結可能是追蹤這類操作，也可能是還沒載入的時間連結，兩者無法分辨，所以略過。
  * 內文與原作者都沒有時無法判斷標頭到哪裡結束，不猜測
  */
 function timeLink(article: Element): HTMLAnchorElement | undefined {
@@ -131,9 +138,7 @@ function timeLink(article: Element): HTMLAnchorElement | undefined {
   return Array.from(article.querySelectorAll('a')).find((a) => {
     if (!own(a) || name.contains(a) || !isAfter(a, name)) return false
     if (ends.some((end) => end.contains(a) || isAfter(a, end))) return false
-    const href = loadedHref(a)
-    return !href || PHOTO_PATH.test(new URL(href).pathname) ||
-      Boolean(permalink(href) ?? parseFacebookVideoUrl(href))
+    return PHOTO_PATH.test(pathOf(a)) || Boolean(permalink(loadedHref(a) ?? '') ?? parseFacebookVideoUrl(loadedHref(a) ?? ''))
   })
 }
 
@@ -198,7 +203,7 @@ async function expand(article: HTMLElement): Promise<boolean> {
   const collapsed = () =>
     messagesIn(article)
       .flatMap((message) => Array.from(message.querySelectorAll<HTMLElement>('[role="button"]')))
-      .filter((button) => SEE_MORE.test(button.textContent?.trim() ?? ''))
+      .filter((button) => SEE_MORE.test(button.textContent?.trim() ?? '') && !isEditable(button))
   // 不認得的語言不點按鈕，由呼叫端註明內容不完整
   if (collapsed().length === 0) return !messagesIn(article).some(endsCollapsed)
   for (const button of collapsed()) button.click()
@@ -341,7 +346,7 @@ export async function readSelectedPost(
 
   const author = postAuthor(post)
   const [message] = messagesIn(post)
-  const shared = nameBlocks(post).length > 1 || messagesIn(post).length > 1
+  const shared = isShare(post)
   const byAuthor = !shared && message !== undefined && selected.every((el) => message.contains(el))
   const name = byAuthor ? nameIn(author) : undefined
   return {
@@ -367,9 +372,12 @@ export async function extractFacebookPost(
     : isFeed(pageUrl)
       ? postAtCenter(posts, document)
       : undefined
-  if (!article || nameBlocks(article).length !== 1 || messagesIn(article).length !== 1 || !timeLink(article)) {
-    return undefined
-  }
+  if (!article || isShare(article) || messagesIn(article).length === 0) return undefined
+  // 影片貼文的時間連結還沒載入時，影片網址就是來源
+  if (!timeLink(article) && !videoIn(article)) return undefined
+  // 匿名發文沒有作者，改由使用者選取
+  const name = nameIn(postAuthor(article))
+  if (!name) return undefined
 
   const expanded = await expand(article)
   // 展開時 Facebook 可能換掉整個內文區塊，展開後才讀
@@ -385,7 +393,7 @@ export async function extractFacebookPost(
       // 還沒捲到的圖片尚未載入，沒有原始尺寸，改看排版寬度
       .filter((img) => {
         const { width } = img.getBoundingClientRect()
-        return width >= MIN_DISPLAY_WIDTH && Math.max(img.naturalWidth, width) >= MIN_IMAGE_WIDTH
+        return getComputedStyle(img).visibility !== 'hidden' && width >= MIN_DISPLAY_WIDTH && Math.max(img.naturalWidth, width) >= MIN_IMAGE_WIDTH
       })
       // 外部連結的預覽縮圖與影片封面不是貼文的圖片
       .filter((img) => {
@@ -410,14 +418,12 @@ export async function extractFacebookPost(
     .filter(Boolean)
     .join('\n\n')
 
-  const author = postAuthor(article)
-  const name = nameIn(author)
   return {
-    url: (page ?? permalinkOf(article))?.url ?? photoUrl(article) ?? video ?? profileUrl(author) ?? withoutTracking(pageUrl),
+    url: (page ?? permalinkOf(article))?.url ?? photoUrl(article) ?? video ?? withoutTracking(pageUrl),
     title: titleFrom(text, name),
-    ...(name && { author: name }),
+    author: name,
     contentMarkdown,
-    ...(!page && { notice: `已存入畫面中央的貼文${name ? `，作者：${name}` : ''}` }),
+    ...(!page && { notice: `已存入畫面中央的貼文，作者：${name}` }),
   }
 }
 

@@ -269,11 +269,11 @@ describe('extractFacebookPost', () => {
       expect(await readSelectedPost(...select(messages()[0]!), PAGE)).toMatchObject({ url: `${GROUP}/posts/456`, author: '示範成員' })
     })
 
-    it('匿名發文不把社團名稱當成作者', async () => {
+    it('匿名發文沒有作者，不存；選取時也不把社團名稱或被標註的成員當成作者', async () => {
       render(groupPost('<span>匿名成員</span>').replace('社團貼文', '社團貼文 <a href="/groups/demo/user/9/">被標註的成員</a>'))
-      const result = await extractFacebookPost(document, `${GROUP}/posts/456/`)
-      expect(result?.contentMarkdown).toBe('社團貼文 被標註的成員')
-      expect(result).not.toHaveProperty('author')
+      expect(await extractFacebookPost(document, `${GROUP}/posts/456/`)).toBeUndefined()
+      const [message] = document.querySelectorAll('[data-ad-rendering-role="story_message"]')
+      expect(await readSelectedPost(...select(message!), GROUP)).not.toHaveProperty('author')
     })
   })
 
@@ -504,9 +504,41 @@ describe('extractFacebookPost', () => {
     expect((await extractFacebookPost(document, POST))?.contentMarkdown).toBe('看得到的貼文')
   })
 
-  it('動態牆上時間連結尚未載入的貼文，來源記作者的頁面', async () => {
+  it('動態牆上讀不到網址的貼文不存，不以作者的頁面代替', async () => {
     render(`<div role="main">${post({ message: '貼文' }).replace(`${POST}?__cft__=track`, '#')}</div>`)
-    expect((await extractFacebookPost(document, 'https://www.facebook.com/'))?.url).toBe(PAGE)
+    expect(await extractFacebookPost(document, 'https://www.facebook.com/')).toBeUndefined()
+  })
+
+  it.each(['<a href="#">追蹤</a>', '<a role="button">追蹤</a>', '<a href="http://[">追蹤</a>'])(
+    '名稱與時間之間有操作連結 %s 時，來源仍是貼文',
+    async (action) => {
+      const html = post({ message: '<div dir="auto">貼文</div>' }).replace('</h3></div>', `</h3></div>${action}`)
+      render(`<div role="main">${html}</div>`)
+      expect(await extractFacebookPost(document, PAGE)).toMatchObject({ url: POST, author: '示範作者' })
+      expect((await readSelectedPost(...select(messages()[0]!), PAGE))?.url).toBe(POST)
+    },
+  )
+
+  it('原貼文包在內層貼文裡的分享不存，選取時不記作者', async () => {
+    const inner = post({ author: '原作者', link: `${PAGE}/posts/pfbidOriginal`, message: '<div dir="auto">原貼文內容</div>' })
+    render(`<div role="main">${post({ message: '<div dir="auto">我的想法</div>', rest: inner })}</div>`)
+    expect(await extractFacebookPost(document, PAGE)).toBeUndefined()
+    expect(await readSelectedPost(...select(messages()[1]!), PAGE)).not.toHaveProperty('author')
+  })
+
+  it('不點可編輯內容裡的按鈕', async () => {
+    const draft = '<div contenteditable="true">草稿… <div role="button" id="more">查看更多</div></div>'
+    render(`<div role="main">${post({ message: `<div dir="auto">貼文</div>${draft}` })}</div>`)
+    let clicked = 0
+    document.getElementById('more')!.addEventListener('click', () => (clicked += 1))
+    await extractFacebookPost(document, POST)
+    expect(clicked).toBe(0)
+  })
+
+  it('設為隱藏但仍佔位置的圖片不存', async () => {
+    const images = '<img src="https://cdn.example/hidden.jpg" data-width="800" style="visibility: hidden"><img src="https://cdn.example/1.jpg" data-width="800">'
+    render(`<div role="main">${post({ message: '貼文', images })}</div>`)
+    expect((await extractFacebookPost(document, POST))?.contentMarkdown).toBe('貼文\n\n![](https://cdn.example/1.jpg)')
   })
 
   it('比畫面還高的貼文涵蓋中央時，優先於邊緣較靠近中央的貼文', async () => {
