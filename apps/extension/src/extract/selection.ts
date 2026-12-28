@@ -26,7 +26,7 @@ const WRAPPERS = 'ul, ol, table, thead, tbody, tr, a, strong, b, em, i, code, de
 /** 沒有對應的 Markdown，或是使用者看不到的內容 */
 const DROPPED =
   'script, style, noscript, template, svg, select, textarea, object, embed, base, link, meta, ' +
-  'xmp, noembed, noframes, plaintext, .cm-gutters'
+  'xmp, noembed, noframes, plaintext, mglyph, malignmark, .cm-gutters'
 /** 數學式：看得見的排版與給輔助工具讀的原始寫法放在一起，兩者要一起選到 */
 const FORMULA = '.katex, mjx-container'
 /** 程式碼區塊，包含網頁上的 CodeMirror 編輯器 */
@@ -87,8 +87,7 @@ function copySelected(range: Range, view: Window, doc: Document): DocumentFragme
     const el = doc.importNode(node, false) as Element
     const mark = markFor(node as Element, range, view)
     if (mark) el.setAttribute(MARK, mark)
-    // iframe 裡的文字輸出成 HTML 時不跳脫，會變成真的標籤
-    if (mark !== 'skip' && el.tagName !== 'IFRAME') el.append(...copyChildren(node))
+    if (mark !== 'skip') el.append(...copyChildren(node))
     return el
   }
   const copyChildren = (node: Node) => Array.from(node.childNodes, copy).filter((child) => child !== undefined)
@@ -213,6 +212,8 @@ function tidy(doc: Document, pageUrl: string, preserveNewlines: boolean): void {
     if (el.tagName === 'IMG') el.remove()
     else for (const child of Array.from(el.childNodes)) if (child.nodeType === 3) child.remove()
   }
+  // iframe 裡的文字輸出成 HTML 時不跳脫，轉換器再解析時會變成真的標籤
+  for (const frame of doc.querySelectorAll('iframe')) frame.replaceChildren()
   for (const img of doc.querySelectorAll('img')) tidyImage(img, pageUrl)
   for (const a of doc.querySelectorAll('a')) {
     const url = webUrl(a.getAttribute('href'), pageUrl, /^(https?|mailto):$/)
@@ -277,7 +278,7 @@ function tidy(doc: Document, pageUrl: string, preserveNewlines: boolean): void {
     for (const text of textNodes(table)) {
       text.data = text.data.replaceAll('&', '&#38;').replaceAll('<', '&#60;')
       // HTML 遇到空行就結束，後面的內容會變成 Markdown
-      if (text.parentElement?.closest('pre')) text.data = text.data.replaceAll('\n', '&#10;')
+      text.data = text.data.replaceAll('\n', text.parentElement?.closest('pre') ? '&#10;' : ' ')
     }
   }
   for (const list of doc.querySelectorAll(`[${MARK}^="start:"]`)) {
