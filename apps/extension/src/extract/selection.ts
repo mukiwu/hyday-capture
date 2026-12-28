@@ -40,6 +40,8 @@ const LEAD = 'HYDAYSELECTIONSTART'
 function markFor(el: Element, range: Range, view: Window): string | undefined {
   // 數學式的原始寫法一定不顯示、也不能選取，但要靠它轉成公式
   if (el.closest('math')) return undefined
+  // 影片的來源網址本來就不顯示，看影片本身是否看得見
+  if (el.tagName === 'SOURCE') return undefined
   const { display, visibility, userSelect, contentVisibility } = view.getComputedStyle(el)
   // 收合的區塊內 display 仍是 block，要靠 checkVisibility；display: contents 沒有自己的方框，不算看不見
   if (display === 'none' || contentVisibility === 'hidden' || (display !== 'contents' && el.checkVisibility?.() === false)) return 'skip'
@@ -159,7 +161,9 @@ function isCodeLine(el: Element): boolean {
 /** 名次、年份這類一般資料也是數字，所以要有行號的標示才算 */
 function isLineNumber(cell: Element): boolean {
   const names = [cell, cell.firstElementChild].map((el) => el?.getAttribute('class') ?? '').join(' ')
-  return cell.hasAttribute('data-line-number') || /gutter|blob-num|line-?(no|num)|hljs-ln/i.test(names)
+  // Hugo 每一欄各放一個 pre，沒有固定的類別名稱
+  const onlyPre = cell.children.length === 1 && cell.firstElementChild?.tagName === 'PRE'
+  return onlyPre || cell.hasAttribute('data-line-number') || /gutter|blob-num|line-?(no|num)|hljs-ln/i.test(names)
 }
 
 /** 以表格排版行號的程式碼，例如 GitHub Gist 與 Hexo 部落格。不是的話回 undefined */
@@ -212,10 +216,13 @@ function tidy(doc: Document, pageUrl: string, preserveNewlines: boolean): void {
     if (formula.parentElement?.querySelector('.katex-mathml')) formula.remove()
   }
   // 公式會原樣寫進筆記，不讓裡面的文字變成標籤
-  for (const tex of doc.querySelectorAll('annotation')) {
-    tex.textContent = (tex.textContent ?? '').replace(/<(?=[a-z/!])/gi, '\\lt ')
+  for (const math of doc.querySelectorAll('math')) {
+    for (const text of textNodes(math)) text.data = safeTex(text.data)
+    const alttext = math.getAttribute('alttext')
+    if (alttext) math.setAttribute('alttext', safeTex(alttext))
   }
-  for (const media of doc.querySelectorAll('source, iframe, video, audio')) {
+  // 先處理 source，影片才知道還有沒有可用的來源
+  for (const media of [...doc.querySelectorAll('source'), ...doc.querySelectorAll('iframe, video, audio')]) {
     const url = webUrl(media.getAttribute('src') ?? media.getAttribute('data-src'), pageUrl)
     if (url) media.setAttribute('src', url)
     else media.removeAttribute('src')
@@ -248,6 +255,13 @@ function tidy(doc: Document, pageUrl: string, preserveNewlines: boolean): void {
       text.replaceWith(...lines.flatMap((line, i) => (i ? [doc.createElement('br'), line] : [line])))
     }
   }
+  // 轉換器只轉儲存格，表格標題要移到表格前面；留成 HTML 的表格本來就保留標題
+  for (const caption of doc.querySelectorAll('table:not(:has([colspan], [rowspan], table)) > caption')) {
+    const title = doc.createElement('p')
+    title.append(...caption.childNodes)
+    caption.parentElement!.before(title)
+    caption.remove()
+  }
   // 有合併儲存格的表格會留成 HTML，轉換器還會把文字裡的標籤還原成真的標籤
   for (const table of doc.querySelectorAll('table:has([colspan], [rowspan]):not(:has(table))')) {
     for (const text of textNodes(table)) text.data = text.data.replaceAll('&', '&#38;').replaceAll('<', '&#60;')
@@ -261,6 +275,11 @@ function tidy(doc: Document, pageUrl: string, preserveNewlines: boolean): void {
       if (!KEPT_ATTRIBUTES.has(name) && !(name === 'class' && el.tagName === 'CODE')) el.removeAttribute(name)
     }
   }
+}
+
+/** 公式中的 < 與 $ 會變成標籤或提早結束公式 */
+function safeTex(tex: string): string {
+  return tex.replace(/<(?=[a-z/!])/gi, '\\lt ').replace(/(\\.)|\$/gs, (_, escaped?: string) => escaped ?? '\\$')
 }
 
 function textNodes(root: Element): Text[] {
