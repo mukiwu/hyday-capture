@@ -3,6 +3,7 @@
 /** 這些容器裡的內容只能寫成一行，拆開會破壞表格、標題、清單、連結與程式碼 */
 export const SINGLE_LINE_CONTAINERS =
   'td, th, caption, li, h1, h2, h3, h4, h5, h6, a, pre, code, sup, sub, math, svg, video, audio, summary, dt'
+const MEDIA = 'img, video, audio, iframe, svg, math'
 const BLOCKS =
   'p, div, section, article, main, aside, header, footer, nav, blockquote, figure, figcaption, address, center, ' +
   'form, fieldset, details, dl, dd, ul, ol, table, pre, hr, h1, h2, h3, h4, h5, h6, body'
@@ -37,7 +38,7 @@ function inlineBefore(node: Node): Node[] {
 }
 
 function hasContent(el: Element): boolean {
-  return Boolean(el.textContent?.trim()) || el.querySelector('img, video, audio, iframe, svg, math') !== null
+  return Boolean(el.textContent?.trim()) || el.querySelector(MEDIA) !== null
 }
 
 /** 把同一行裡排在節點前面的內容移到自己的段落，粗體這類跨越節點的格式會各保留一份。沒有內容時回 undefined */
@@ -105,6 +106,9 @@ function asList(paragraph: Element): void {
   const marker = /^\s*(?:[-*+]|(\d{1,3})\.)\s+/.exec(first?.data ?? '')
   // 程式碼開頭的符號是內容，不是清單
   if (!first || !marker || first.parentElement?.closest('code')) return
+  const media = paragraph.querySelector(MEDIA)
+  // 圖片後面的符號是圖說，只有符號的一行是分隔線或單獨的編號
+  if (media ? media.compareDocumentPosition(first) & 4 /* FOLLOWING */ : !/[^\s\-*+]/.test(paragraph.textContent!.replace(marker[0], ''))) return
   first.data = first.data.slice(marker[0].length)
   const list = paragraph.ownerDocument.createElement(marker[1] ? 'ol' : 'ul')
   if (marker[1]) list.setAttribute('start', marker[1])
