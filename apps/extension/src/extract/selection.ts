@@ -61,9 +61,10 @@ function markFor(el: Element, range: Range, view: Window): string | undefined {
 
 /** 靠樣式分行或分欄的行內元素，複製後失去樣式，前後的文字會黏在一起 */
 function lineMark(el: Element, display: string, view: Window): 'block' | 'gap' | undefined {
-  if (!INLINE_TAG.test(el.tagName) || !LINE_DISPLAY.test(display) || el.parentElement?.closest(FORMULA)) return undefined
-  // 不佔版面的元素，例如給輔助工具讀的公式，不會讓前後文字分行
-  if (/absolute|fixed/.test(view.getComputedStyle(el).position)) return undefined
+  if (!INLINE_TAG.test(el.tagName) || !LINE_DISPLAY.test(display) || el.parentElement?.closest(`${FORMULA}, code`)) return undefined
+  // 不佔版面或浮動的元素，例如給輔助工具讀的公式與首字放大，不會讓前後文字分行
+  const { position, cssFloat } = view.getComputedStyle(el)
+  if (/absolute|fixed/.test(position) || /left|right/.test(cssFloat)) return undefined
   const parent = el.parentElement && view.getComputedStyle(el.parentElement)
   const sideBySide = parent && (/grid/.test(parent.display) || (/flex/.test(parent.display) && !parent.flexDirection.startsWith('column')))
   return sideBySide || el.parentElement?.closest(SINGLE_LINE) ? 'gap' : 'block'

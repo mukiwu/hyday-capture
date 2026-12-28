@@ -679,6 +679,12 @@ describe('打包後的 content script', () => {
       expect(await select(`<p id="pick">看 <a href="/a">${line('圖')}${line('說明')}</a></p>`, all)).toBe('看 [圖 說明](https://example.com/a)')
     })
 
+    it('首字放大與行內程式碼不拆開', async () => {
+      const first = '<span style="display: block; float: left;">今</span>'
+      expect(await select(`<p id="pick">${first}天天氣很好</p>`, all)).toBe('今天天氣很好')
+      expect(await select('<p id="pick">執行 <code><span style="display: block;">npm i</span></code></p>', all)).toBe('執行 `npm i`')
+    })
+
     it('看不見的公式不存', async () => {
       const math = '<math style="display: none;"><mi>old</mi></math>'
       expect(await select(`<p id="pick">前文 ${math}後文</p>`, all)).toBe('前文 後文')
