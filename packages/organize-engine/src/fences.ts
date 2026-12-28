@@ -19,10 +19,19 @@ export function mapOutsideFences(md: string, fn: (chunk: string) => string): str
   return out.join('')
 }
 
-/** 掃圍籬外的片段但不改寫，給只需要蒐集的呼叫端 */
-export function scanOutsideFences(md: string, fn: (chunk: string) => void): void {
-  mapOutsideFences(md, (chunk) => {
-    fn(chunk)
-    return chunk
+/** 依序吃掉跳脫字元、行內程式碼與沒有成對的反引號，只有第二種會有擷取群組 */
+const INLINE_CODE = /\\[^\n]|(`+)(?!`)[^\n]*?[^`\n]\1(?!`)|`+/g
+
+/** 對圍籬與行內程式碼以外的每個片段套用 fn */
+export function mapOutsideCode(md: string, fn: (chunk: string) => string): string {
+  return mapOutsideFences(md, (chunk) => {
+    let out = ''
+    let last = 0
+    for (const match of chunk.matchAll(INLINE_CODE)) {
+      if (!match[1]) continue
+      out += fn(chunk.slice(last, match.index)) + match[0]
+      last = match.index + match[0].length
+    }
+    return out + fn(chunk.slice(last))
   })
 }

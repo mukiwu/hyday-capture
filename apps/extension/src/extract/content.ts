@@ -17,7 +17,7 @@ export type ExtractResponse =
 
 async function extract(page: Page): Promise<ExtractedContent> {
   const { contentMarkdown, metadata } = await sourceFor(page.url).extract(page)
-  return { ...metadata, contentMarkdown: normalizeExtractedMarkdown(contentMarkdown, metadata.url) }
+  return { ...metadata, contentMarkdown: normalizeExtractedMarkdown(contentMarkdown) }
 }
 
 /**

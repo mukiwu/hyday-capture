@@ -1,6 +1,6 @@
 import type { DefuddleOptions, DefuddleResponse } from 'defuddle/full'
-import { loadMarkdownConverter } from './markdownConverter'
-import { withoutCollectionEmbeds } from './youtubeCollection'
+import { splitLineBreaks } from './htmlBlocks'
+import { markdownFrom, parseHtml } from './markdownConverter'
 
 const X_HOST = /(^|\.)(x|twitter)\.com$/i
 
@@ -64,7 +64,8 @@ export async function parseWithDefuddle(
     ...(withoutReplies(document, options.url) && { includeReplies: false }),
   })
   const result = await defuddle.parseAsync()
-  // 不用 markdown: true 一次轉完：清單的嵌入要在還是 HTML 時移除，轉換器與 Defuddle 內部的是同一個
-  const toMarkdown = await loadMarkdownConverter()
-  return { ...result, content: toMarkdown(withoutCollectionEmbeds(result.content), options.url) }
+  // 不用 markdown: true 一次轉完：影片與分段要在還是 HTML 時整理，轉換器與 Defuddle 內部的是同一個
+  const page = parseHtml(result.content)
+  splitLineBreaks(page)
+  return { ...result, content: await markdownFrom(page, options.url) }
 }

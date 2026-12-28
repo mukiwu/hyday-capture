@@ -1,24 +1,34 @@
 // @vitest-environment happy-dom
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 import { hardenParagraphs } from './hardenParagraphs'
 
-describe('hardenParagraphs 的還原', () => {
-  it('抽取期間頁面自己重畫、標記被移走時，還原不拋錯', () => {
-    // Facebook watch 頁實案（2026-10-10）：抽取是非同步的，等待期間 React 重畫把
-    // 標記所在的節點換掉，還原時 insertBefore 找不到標記，整次擷取跟著失敗
-    document.body.innerHTML = '<div id="post">第一段<br><br>第二段</div>'
-    const restore = hardenParagraphs(document)
-
-    document.getElementById('post')!.replaceChildren(document.createTextNode('重畫後的內容'))
-
-    expect(() => restore()).not.toThrow()
-    expect(document.getElementById('post')!.textContent).toBe('重畫後的內容')
+describe('hardenParagraphs', () => {
+  const post = () => document.getElementById('post')!
+  beforeEach(() => {
+    document.body.innerHTML = '<div id="post" style="white-space: pre-wrap;">第一段\n\n第二段</div>'
   })
 
-  it('頁面沒被動過時，還原回原本的 br', () => {
-    document.body.innerHTML = '<div id="post">第一段<br><br>第二段</div>'
+  it('抽取期間把換行補成 br，還原後節點與內容都和原本相同', () => {
+    const text = post().firstChild
     const restore = hardenParagraphs(document)
+    expect(post().innerHTML).toBe('第一段<br>第二段')
     restore()
-    expect(document.getElementById('post')!.innerHTML).toBe('第一段<br><br>第二段')
+    expect(post().childNodes).toHaveLength(1)
+    expect(post().firstChild).toBe(text)
+    expect(post().textContent).toBe('第一段\n\n第二段')
+  })
+
+  it('抽取期間頁面自己重畫時，還原不拋錯，也不動新的內容', () => {
+    const restore = hardenParagraphs(document)
+    post().replaceChildren(document.createTextNode('重畫後的內容'))
+    expect(() => restore()).not.toThrow()
+    expect(post().textContent).toBe('重畫後的內容')
+  })
+
+  it('連結與清單裡的換行不處理', () => {
+    post().innerHTML = '<a href="/a">甲\n乙</a><ul><li>丙\n丁</li></ul>'
+    const html = post().innerHTML
+    hardenParagraphs(document)
+    expect(post().innerHTML).toBe(html)
   })
 })
