@@ -623,6 +623,34 @@ describe('打包後的 content script', () => {
       expect(markdown).toContain('| 1 | 甲 [連結](https://example.com/a) |')
     })
 
+    it('Hugo 每一欄各放一個 pre 的行號表格存成程式碼，不含行號', async () => {
+      const cell = (text: string) => `<td><pre><code>${text}</code></pre></td>`
+      expect(await select(`<div id="pick"><table><tbody><tr>${cell('1\n2\n')}${cell('a = 1\nb = 2\n')}</tr></tbody></table></div>`, all)).toBe(
+        '```\na = 1\nb = 2\n```',
+      )
+    })
+
+    it('表格標題留在表格前面', async () => {
+      const table = '<table><caption>各季<b>營收</b></caption><tbody><tr><th>季</th><th>額</th></tr><tr><td>一</td><td>5</td></tr></tbody></table>'
+      expect(await select(`<div id="pick"><p>前文</p>${table}</div>`, all)).toMatch(/^前文\n\n各季\*\*營收\*\*\n\n\| 季 \| 額 \|/)
+    })
+
+    it('以 source 指定來源的影片保留，來源無效時不留空標籤', async () => {
+      const video = (src: string) => select(`<div id="pick"><p>前文</p><video controls=""><source src="${src}"></video></div>`, all)
+      expect(await video('/a.mp4')).toContain('https://example.com/a.mp4')
+      expect(await video('blob:https://example.com/1')).toBe('前文')
+    })
+
+    it('公式的文字不會變成標籤或連結', async () => {
+      const evil = await select(
+        `<div id="pick"><p>一 <math alttext="<img src=x onerror=run()>"><mi>x</mi></math></p>
+          <p>二 <math><semantics><mi>a</mi><annotation encoding="application/x-tex">a$ [按這裡](javascript:run()) $b \\$5</annotation></semantics></math></p></div>`,
+        all,
+      )
+      expect(evil).not.toContain('<img')
+      expect(evil).toContain('$a\\$ [按這裡](javascript:run()) \\$b \\$5$')
+    })
+
     it('在編輯區選取時保留換行、不存隱藏的內容，編輯區不變動', async () => {
       for (const space of ['pre-wrap', 'break-spaces']) {
         const markdown = await select(
