@@ -10,12 +10,6 @@ describe('normalizeExtractedMarkdown', () => {
 		expect(normalizeExtractedMarkdown('第一段\n\n第二段')).toBe('第一段\n\n第二段')
 	})
 
-	it('YouTube 頁面沒有正文時改以正規化影片網址作為正文', () => {
-		expect(
-			normalizeExtractedMarkdown('', 'https://www.youtube.com/watch?v=aR97E7aKEgg&si=tracking'),
-		).toBe('https://www.youtube.com/watch?v=aR97E7aKEgg')
-	})
-
   it('一般影片 HTML 在截取後改成 Hyday 影片 Markdown', () => {
     expect(
       normalizeExtractedMarkdown(

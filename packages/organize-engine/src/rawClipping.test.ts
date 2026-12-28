@@ -147,7 +147,7 @@ describe('buildRawClipping 筆記類型', () => {
   })
 
 	it('圖片頁是 img', () => {
-		const extracted = fixture({ url: 'https://example.com/a/photo.png' })
+		const extracted = fixture({ url: 'https://example.com/a/photo.JPG' })
 		const { fm } = split(buildRawClipping({ extracted, now: NOW }).markdown)
 		expect(fm).toContain('type: img')
 	})

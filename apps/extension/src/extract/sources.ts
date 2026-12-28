@@ -1,0 +1,21 @@
+import { youtubeCollectionKind } from '@hyday-capture/organize-engine'
+import { articleSource } from './articlePage'
+import { facebookVideoSource } from './facebookVideo'
+import { notionSource } from './notionPage'
+import type { Source } from './source'
+import { UNSUPPORTED_COLLECTION } from './youtubeCollection'
+import { youtubeSource } from './youtubePage'
+
+/** 由上往下採用第一個符合的來源；新增來源時加在這裡。最後一個適用所有網頁 */
+const SOURCES: Source[] = [
+  youtubeSource,
+  facebookVideoSource,
+  notionSource,
+  articleSource,
+]
+
+export function sourceFor(url: string): Source {
+  const collection = youtubeCollectionKind(url)
+  if (collection) throw new Error(UNSUPPORTED_COLLECTION[collection])
+  return SOURCES.find((source) => source.matches(url)) ?? articleSource
+}

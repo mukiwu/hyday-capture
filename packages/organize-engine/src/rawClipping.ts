@@ -77,9 +77,9 @@ function normalizePublished(raw: string): string {
 }
 
 /** 判定原料檔筆記類型：選取是 card、YouTube 是 video、圖片是 img，其餘是 article。 */
-function resolveNoteType(url: string, selectionOnly: boolean): NoteType {
+function resolveNoteType(url: string, selectionOnly: boolean, isYouTube: boolean): NoteType {
   if (selectionOnly) return 'card'
-  if (parseYouTubeUrl(url)) return 'video'
+  if (isYouTube) return 'video'
   return detectNoteType(url) === 'img' ? 'img' : 'article'
 }
 
@@ -107,7 +107,7 @@ export function buildRawClipping(input: RawClippingInput): RawClippingOutput {
   const frontmatter = serializeFrontmatter(
     [
       ['title', title],
-      ['type', resolveNoteType(extracted.url, selectionOnly)],
+      ['type', resolveNoteType(extracted.url, selectionOnly, youtube !== null)],
       // 只有 inbox。概念標籤由 hyday 整理時下，擷取端不猜
       ['tags', [INBOX_TAG]],
       ['createdAt', timestamp],

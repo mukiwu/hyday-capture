@@ -11,11 +11,11 @@ const X_HOST = /(^|\.)(x|twitter)\.com$/i
  * Defuddle 以「網址包含 x.com」認 X，dropbox.com 這類網站也會符合，
  * 因此 oEmbed 只在真正的 X 頁面放行。
  */
-const fetchWithoutThirdParty: typeof fetch = async (input, init) => {
-  const url = new URL(input instanceof Request ? input.url : input, location.href)
+const fetchFor = (pageUrl: string): typeof fetch => async (input, init) => {
+  const url = new URL(input instanceof Request ? input.url : input, pageUrl)
   if (
     /(^|\.)fxtwitter\.com$/i.test(url.hostname) ||
-    (url.hostname === 'publish.twitter.com' && !X_HOST.test(location.hostname))
+    (url.hostname === 'publish.twitter.com' && !X_HOST.test(new URL(pageUrl).hostname))
   ) {
     throw new Error('不將頁面網址傳送到第三方服務')
   }
@@ -38,7 +38,7 @@ export async function parseWithDefuddle(
   options: { url: string } & Pick<DefuddleOptions, 'contentSelector'>,
 ): Promise<DefuddleResponse> {
   const { default: Defuddle } = await import('defuddle/full')
-  const result = await new Defuddle(document, { ...options, fetch: fetchWithoutThirdParty }).parseAsync()
+  const result = await new Defuddle(document, { ...options, fetch: fetchFor(options.url) }).parseAsync()
   // 不用 markdown: true 一次轉完：清單的嵌入要在還是 HTML 時移除，轉換器與 Defuddle 內部的是同一個
   const toMarkdown = await loadMarkdownConverter()
   return { ...result, content: toMarkdown(withoutCollectionEmbeds(result.content), options.url) }
