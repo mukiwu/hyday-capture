@@ -4,7 +4,7 @@ import { facebookPostSource } from './facebookPost'
 import { facebookVideoSource } from './facebookVideo'
 import { notionSource } from './notionPage'
 import type { Page, Source } from './source'
-import { substackSource } from './substackPage'
+import { substackPodcastSource } from './substackPage'
 import { UNSUPPORTED_COLLECTION } from './youtubeCollection'
 import { youtubeSource } from './youtubePage'
 
@@ -15,7 +15,7 @@ const SOURCES: Source[] = [
   // 必須在影片之後：影片頁也屬於 facebook.com
   facebookPostSource,
   notionSource,
-  substackSource,
+  substackPodcastSource,
   articleSource,
 ]
 
