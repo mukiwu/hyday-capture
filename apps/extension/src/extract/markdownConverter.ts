@@ -1,3 +1,5 @@
+import { prepareVideos } from './videoEmbeds'
+
 /**
  * defuddle/full 的 HTML→Markdown 轉換器（內部走 turndown）。
  *
@@ -19,4 +21,36 @@ export async function loadMarkdownConverter(): Promise<MarkdownConverter> {
     throw new Error('defuddle 的 markdown 轉換器不見了，可能是版本改了匯出形狀')
   }
   return convert
+}
+
+/** 整理好影片再轉成 Markdown，轉換後就不需要再插入內容 */
+export async function markdownFrom(page: Document, url: string): Promise<string> {
+  const convert = await loadMarkdownConverter()
+  prepareVideos(page, url)
+  unwrapLinkedImages(page)
+  // 轉換器不處理網址與提示文字裡的反引號，會和後面的行內程式碼配成一對
+  for (const el of page.querySelectorAll('[title*="`"]')) el.setAttribute('title', el.getAttribute('title')!.replaceAll('`', "'"))
+  for (const name of ['href', 'src', 'srcset']) {
+    for (const el of page.querySelectorAll(`[${name}*="\`"]`)) el.setAttribute(name, el.getAttribute(name)!.replaceAll('`', '%60'))
+  }
+  return convert(page.body.innerHTML, url)
+}
+
+/**
+ * 拆掉只包著圖片的連結。
+ *
+ * Hyday 讀 `[![](x.jpg)](url)` 時圖片會顯示成空白（2026-07-26 FB 與 X 實測）。那層連結多半是
+ * 平台的照片檢視頁，還帶追蹤參數，圖片本身才是內容。連結裡還有文字時是有意義的連結，不動
+ */
+function unwrapLinkedImages(page: Document): void {
+  for (const a of page.querySelectorAll('a')) {
+    // figure 裡的圖說由轉換器放到連結外面，連結最後仍只包著圖片
+    const onlyImages =
+      a.querySelector('img') && !a.querySelector('video, audio, iframe') && (a.closest('figure') || !a.textContent?.trim())
+    if (onlyImages) a.replaceWith(...a.childNodes)
+  }
+}
+
+export function parseHtml(html: string): Document {
+  return new DOMParser().parseFromString(html, 'text/html')
 }

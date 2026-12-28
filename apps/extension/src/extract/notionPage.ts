@@ -9,7 +9,7 @@
  * 所以這條路不自己翻譯 DOM，改成問 Notion 要它自己的那份。
  */
 import { articleSource } from './articlePage'
-import { loadMarkdownConverter } from './markdownConverter'
+import { markdownFrom, parseHtml } from './markdownConverter'
 import type { Page, ParsedPage, Source } from './source'
 
 /** Notion 自家網域；公開分享頁走 *.notion.site 子網域 */
@@ -273,9 +273,8 @@ async function parseNotionPage({ document, url }: Page): Promise<ParsedPage | nu
   if (!html) return null
 
   // 跟原生抽取共用同一個 markdown 轉換器（turndown），輸出風格才一致
-  const toMarkdown = await loadMarkdownConverter()
-  const contentMarkdown = toMarkdown(html, url)
-  if (!contentMarkdown.trim()) return null
+  const contentMarkdown = await markdownFrom(parseHtml(html), url)
+  if (!contentMarkdown) return null
 
   return {
     contentMarkdown,

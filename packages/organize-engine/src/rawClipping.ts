@@ -59,7 +59,9 @@ export function retitleRawClipping(markdown: string, title: string): string {
   const block = match[1] ?? ''
   if (!/^title:.*$/m.test(block)) return markdown
   const titleLine = serializeFrontmatter([['title', title]]).split('\n')[1] ?? `title: ${title}`
-  return markdown.replace(block, block.replace(/^title:.*$/m, titleLine))
+  // 以函式提供替換內容，標題與作者裡的 $ 才不會被當成樣板
+  const retitled = block.replace(/^title:.*$/m, () => titleLine)
+  return markdown.replace(block, () => retitled)
 }
 
 /**

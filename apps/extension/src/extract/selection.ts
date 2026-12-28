@@ -6,10 +6,10 @@
  */
 import type { ExtractedContent } from '@hyday-capture/organize-engine'
 import { normalizeExtractedMarkdown } from './contentExtraction'
-import { hardenParagraphs, preservesNewlines } from './hardenParagraphs'
-import { loadMarkdownConverter } from './markdownConverter'
+import { preservesNewlines } from './hardenParagraphs'
+import { splitLineBreaks } from './htmlBlocks'
+import { markdownFrom } from './markdownConverter'
 import type { Page } from './source'
-import { withoutCollectionEmbeds } from './youtubeCollection'
 
 export type ExtractedPageMetadata = Omit<ExtractedContent, 'contentMarkdown'>
 
@@ -146,17 +146,12 @@ function webUrl(href: string | null, base: string, protocols = /^https?:$/): str
   return protocols.test(url.protocol) ? url.href : undefined
 }
 
-function percentEncode(char: string): string {
-  return `%${char.charCodeAt(0).toString(16).toUpperCase()}`
-}
-
 function tidyImage(img: HTMLImageElement, pageUrl: string): void {
   const alt = img.alt.replace(/[[\]<>\s]+/g, ' ').trim()
   const mark = img.getAttribute(MARK) ?? `src:${img.getAttribute('src') ?? ''}`
   if (mark === 'icon') return img.replaceWith(img.alt)
   const src = mark.startsWith('src:') ? mark.slice(4) : ''
-  // 轉換器不編碼圖片網址，括號會提早結束圖片語法
-  const url = /^data:image\/[\w.+-]+;base64,[\w+/=]+$/.test(src) ? src : webUrl(src, pageUrl)?.replace(/[()[\]]/g, percentEncode)
+  const url = /^data:image\/[\w.+-]+;base64,[\w+/=]+$/.test(src) ? src : webUrl(src, pageUrl)
   if (!url) return img.remove()
   img.setAttribute('src', url)
   img.setAttribute('alt', alt)
@@ -237,7 +232,7 @@ function tidy(doc: Document, pageUrl: string, preserveNewlines: boolean): void {
   // 先處理 source，影片才知道還有沒有可用的來源
   for (const media of [...doc.querySelectorAll('source'), ...doc.querySelectorAll('iframe, video, audio')]) {
     const url = webUrl(media.getAttribute('src') ?? media.getAttribute('data-src'), pageUrl)
-    if (url) media.setAttribute('src', url.replace(/[()[\]]/g, percentEncode))
+    if (url) media.setAttribute('src', url)
     else media.removeAttribute('src')
     if (/^(VIDEO|AUDIO|SOURCE)$/.test(media.tagName) && !url && !media.querySelector('source')) media.remove()
     if (media.tagName !== 'IFRAME' || (url && EMBED_HOST.test(new URL(url).hostname))) continue
@@ -266,21 +261,6 @@ function tidy(doc: Document, pageUrl: string, preserveNewlines: boolean): void {
     const lines = text.data.split(/\n+/)
     if (lines.length > 1 && !text.parentElement?.closest('pre')) {
       text.replaceWith(...lines.flatMap((line, i) => (i ? [doc.createElement('br'), line] : [line])))
-    }
-  }
-  // 轉換器只轉儲存格，表格標題要移到表格前面；留成 HTML 的表格本來就保留標題
-  for (const caption of doc.querySelectorAll('table:not(:has([colspan], [rowspan], table)) > caption')) {
-    const title = doc.createElement('p')
-    title.append(...caption.childNodes)
-    caption.parentElement!.before(title)
-    caption.remove()
-  }
-  // 有合併儲存格的表格會留成 HTML，轉換器還會把文字裡的標籤還原成真的標籤
-  for (const table of doc.querySelectorAll('table:has([colspan], [rowspan]):not(:has(table))')) {
-    for (const text of textNodes(table)) {
-      text.data = text.data.replaceAll('&', '&#38;').replaceAll('<', '&#60;')
-      // HTML 遇到空行就結束，後面的內容會變成 Markdown
-      text.data = text.data.replaceAll('\n', text.parentElement?.closest('pre') ? '&#10;' : ' ')
     }
   }
   for (const list of doc.querySelectorAll(`[${MARK}^="start:"]`)) {
@@ -352,12 +332,13 @@ export async function selectionMarkdown({ document, url }: Page): Promise<string
   detached.body.innerHTML = detached.body.innerHTML
   // 相對網址以頁面的 base 為準，不一定是頁面自己的網址
   tidy(detached, document.baseURI, markFor(root, range, view) === 'pre')
-  hardenParagraphs(detached)
+  splitLineBreaks(detached)
 
-  const toMarkdown = await loadMarkdownConverter()
-  const html = withoutCollectionEmbeds(`<p>${LEAD}</p>${detached.body.innerHTML}`)
-  const markdown = toMarkdown(html, url).replace(new RegExp(`^${LEAD}\\n*`), '')
-  return markdown.trim() ? normalizeExtractedMarkdown(markdown, url) : text || undefined
+  const lead = detached.createElement('p')
+  lead.textContent = LEAD
+  detached.body.prepend(lead)
+  const markdown = (await markdownFrom(detached, url)).replace(new RegExp(`^${LEAD}\\n*`), '')
+  return markdown ? normalizeExtractedMarkdown(markdown) : text || undefined
 }
 
 /** 以頁面抽到的 metadata 包住使用者選取的正文，避免選取入口遺失作者等欄位。 */
