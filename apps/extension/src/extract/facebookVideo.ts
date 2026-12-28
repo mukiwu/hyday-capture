@@ -277,7 +277,7 @@ export async function extractFacebookVideo(document: Document, videoId: string):
 
 /** Reel 牆與 watch 頁都不是文章，原生抽取只會撈到按讚數與播放控制項 */
 export const facebookVideoSource: Source = {
-  matches: (url) => parseFacebookVideoUrl(url) !== undefined,
+  matches: ({ url }) => parseFacebookVideoUrl(url) !== undefined,
   async extract(page) {
     const target = parseFacebookVideoUrl(page.url)
     if (!target) throw new Error('不是 Facebook 單支影片的網址')

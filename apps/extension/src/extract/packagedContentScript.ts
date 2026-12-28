@@ -52,6 +52,8 @@ export async function extractFromPage(
     fetch: Fetch
     message?: ExtractMessage
     prepare?: (window: Window) => void
+    /** 擷取結束、頁面關閉之前執行，用來檢查頁面有沒有還原 */
+    inspect?: (window: Window) => void
   },
 ): Promise<ExtractResponse> {
   const window = new Window({
@@ -81,10 +83,12 @@ export async function extractFromPage(
   try {
     // 查詢字串讓每次都重新執行模組，不沿用前一頁註冊的 listener
     await import(/* @vite-ignore */ `${pathToFileURL(packaged.entry).href}?run=${runs++}`)
-    return await new Promise<ExtractResponse>((resolve, reject) => {
+    const response = await new Promise<ExtractResponse>((resolve, reject) => {
       if (!listener) return reject(new Error('content script 沒有註冊訊息 listener'))
       listener(page.message ?? { type: 'HYDAY_EXTRACT' }, undefined, resolve)
     })
+    page.inspect?.(window)
+    return response
   } finally {
     // 只還原這裡改動的全域變數，呼叫端自己的替身不受影響
     for (const [name, value] of saved) {

@@ -179,7 +179,7 @@ async function transcriptMarkdown({ document, url }: Page): Promise<string | und
  * 走這條而不是原生抽取，留言與推薦影片才不會被誤當成原文。
  */
 export const youtubeSource: Source = {
-  matches: (url) => parseYouTubeUrl(url) !== null,
+  matches: ({ url }) => parseYouTubeUrl(url) !== null,
   async extract(page) {
     const video = parseYouTubeUrl(page.url)
     if (!video) throw new Error('不是 YouTube 單支影片的網址')

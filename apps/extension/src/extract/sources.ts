@@ -2,7 +2,8 @@ import { youtubeCollectionKind } from '@hyday-capture/organize-engine'
 import { articleSource } from './articlePage'
 import { facebookVideoSource } from './facebookVideo'
 import { notionSource } from './notionPage'
-import type { Source } from './source'
+import type { Page, Source } from './source'
+import { substackPodcastSource } from './substackPage'
 import { UNSUPPORTED_COLLECTION } from './youtubeCollection'
 import { youtubeSource } from './youtubePage'
 
@@ -11,11 +12,12 @@ const SOURCES: Source[] = [
   youtubeSource,
   facebookVideoSource,
   notionSource,
+  substackPodcastSource,
   articleSource,
 ]
 
-export function sourceFor(url: string): Source {
-  const collection = youtubeCollectionKind(url)
+export function sourceFor(page: Page): Source {
+  const collection = youtubeCollectionKind(page.url)
   if (collection) throw new Error(UNSUPPORTED_COLLECTION[collection])
-  return SOURCES.find((source) => source.matches(url)) ?? articleSource
+  return SOURCES.find((source) => source.matches(page)) ?? articleSource
 }

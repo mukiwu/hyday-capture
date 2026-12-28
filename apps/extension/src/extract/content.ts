@@ -4,7 +4,7 @@
  */
 import type { ExtractedContent } from '@hyday-capture/organize-engine'
 import { normalizeExtractedMarkdown } from './contentExtraction'
-import { buildSelectionExtractedContent } from './selection'
+import { buildSelectionExtractedContent, rememberSelection, selectionMarkdown } from './selection'
 import type { Page } from './source'
 import { sourceFor } from './sources'
 
@@ -16,22 +16,24 @@ export type ExtractResponse =
   | { ok: false; error: string }
 
 async function extract(page: Page): Promise<ExtractedContent> {
-  const { contentMarkdown, metadata } = await sourceFor(page.url).extract(page)
+  const { contentMarkdown, metadata } = await sourceFor(page).extract(page)
   return { ...metadata, contentMarkdown: normalizeExtractedMarkdown(contentMarkdown) }
 }
 
-/**
- * 只擷取使用者在頁面上「選取的內容」，而非整頁。
- * 讀 window.getSelection() 取選取範圍的純文字當正文，metadata 由來源模組提供
- */
+/** 只擷取使用者在頁面上選取的內容，標題、作者與來源由來源模組提供 */
 async function extractSelection(page: Page): Promise<ExtractedContent> {
-  const selection = window.getSelection()
-  const text = selection?.toString().trim() ?? ''
-  if (!text) {
+  // 先讀完選取範圍，抽取 metadata 時頁面可能會變動
+  const markdown = await selectionMarkdown(page)
+  if (!markdown) {
     throw new Error('沒有選取任何內容，請先選取一段文字再擷取')
   }
-  const { metadata } = await sourceFor(page.url).extract(page)
-  return buildSelectionExtractedContent(text, metadata)
+  const restoreSelection = rememberSelection(window.getSelection())
+  try {
+    const { metadata } = await sourceFor(page).extract(page)
+    return buildSelectionExtractedContent(markdown, metadata)
+  } finally {
+    restoreSelection()
+  }
 }
 
 const handlers: Record<ExtractMessage['type'], (page: Page) => Promise<ExtractedContent>> = {

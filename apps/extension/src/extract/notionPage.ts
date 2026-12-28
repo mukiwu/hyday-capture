@@ -291,7 +291,7 @@ async function parseNotionPage({ document, url }: Page): Promise<ParsedPage | nu
 }
 
 export const notionSource: Source = {
-  matches: isNotionUrl,
+  matches: ({ url }) => isNotionUrl(url),
   extract: (page) =>
     withNotionFallback(
       () => parseNotionPage(page),
