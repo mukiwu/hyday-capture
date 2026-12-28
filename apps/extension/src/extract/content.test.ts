@@ -427,12 +427,12 @@ describe('打包後的 content script', () => {
 
     it('頁面的 HTML 不會變成筆記裡可執行的標籤或危險的網址', async () => {
       const markdown = await select(
-        '<div id="pick"><table><tbody><tr><td colspan="2">&lt;img src=x onerror=run()&gt;</td></tr></tbody></table>' +
+        '<div id="pick"><table><tbody><tr><td colspan="2">&lt;img src=x onerror=run()&gt; &amp;lt;img src=y&amp;gt; A&amp;B</td></tr></tbody></table>' +
           '<iframe src="javascript:run()"></iframe><iframe src="https://ads.example/x?id=1"></iframe>' +
           '<img src="https://example.com/a.png" alt="圖](x) [y"></div>',
         all,
       )
-      expect(markdown).toContain('&#60;img src=x onerror=run()>')
+      expect(markdown).toContain('&#60;img src=x onerror=run()> &#38;lt;img src=y&#38;gt; A&B')
       expect(markdown).not.toMatch(/<img|<iframe|javascript:/)
       expect(markdown).toContain('![圖 (x) y](https://example.com/a.png)')
     })
@@ -457,6 +457,65 @@ describe('打包後的 content script', () => {
 
     it('以換行標籤分段的內容，擷取後仍可再次擷取', async () => {
       expect(await select('<div id="pick">第一段<br><br>第二段</div>', all)).toBe('第一段\n\n第二段')
+    })
+
+    it('網頁上的程式碼編輯器存成程式碼區塊，不含行號；數學式不重複', async () => {
+      const lines = ['if (a) {', '  b()', '}'].map((line) => `<div class="cm-line" style="display: block;">${line}</div>`).join('')
+      const editor = `<div class="cm-editor"><div class="cm-gutters"><div>1</div><div>2</div></div>
+        <div class="cm-content" contenteditable="true" style="white-space: pre;">${lines}</div></div>`
+      const code = '```\nif (a) {\n  b()\n}\n```'
+      expect(await select(`<div id="pick"><p>範例</p>${editor}</div>`, all)).toBe(`範例\n\n${code}`)
+      expect(await select(editor.replace('class="cm-content"', '$& id="pick"'), all)).toBe(code)
+
+      const katex = `<span class="katex"><span class="katex-mathml"><math><semantics><mrow><mi>a</mi></mrow>
+        <annotation encoding="application/x-tex">a^2</annotation></semantics></math></span><span class="katex-html">a2</span></span>`
+      expect(await select(`<p id="pick">面積 ${katex} 平方</p>`, all)).toMatch(/^面積 \$a\^2\$ ?平方$/)
+    })
+
+    it('擷取時不改動頁面上可編輯的內容', async () => {
+      const seen = new Set<string>()
+      await select(
+        '<p id="pick">文字</p><div id="editor" contenteditable="true" style="white-space: pre-wrap;">第一行\n\n第二行<br>第三行</div>',
+        (window) => {
+          const editor = window.document.getElementById('editor')!
+          new window.MutationObserver(() => seen.add(editor.innerHTML)).observe(editor, {
+            childList: true, characterData: true, subtree: true,
+          })
+          all(window)
+        },
+      )
+      expect([...seen]).toEqual([])
+    })
+
+    it('反向選取時方向維持不變；輸入框的文字存純文字；沒有選取時說明原因', async () => {
+      const page = (body: string, prepare: (window: Window) => void, inspect?: (window: Window) => void) =>
+        extractFromPage(packaged, {
+          url: 'https://example.com/blog/post',
+          html: `<html><head><title>示範文章</title></head><body>${body}</body></html>`,
+          fetch: async () => new Response(''),
+          message: { type: 'HYDAY_EXTRACT_SELECTION' },
+          prepare,
+          inspect,
+        })
+      let offsets: number[] = []
+      await page(
+        '<p id="p">一二三四五</p>',
+        (window) => {
+          const text = window.document.getElementById('p')!.firstChild!
+          window.getSelection()!.setBaseAndExtent(text, 4, text, 1)
+        },
+        (window) => (offsets = [window.getSelection()!.anchorOffset, window.getSelection()!.focusOffset]),
+      )
+      expect(offsets).toEqual([4, 1])
+
+      const typed = await page('<input>', (window) => {
+        window.getSelection = () => ({ rangeCount: 0, isCollapsed: true, toString: () => '**輸入的文字**' }) as never
+      })
+      expect(typed).toMatchObject({ ok: true, data: { contentMarkdown: '**輸入的文字**' } })
+      expect(await page('<p>字</p>', () => {})).toEqual({
+        ok: false,
+        error: '沒有選取任何內容，請先選取一段文字再擷取',
+      })
     })
 
     it('只選取圖片也能擷取', async () => {

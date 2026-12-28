@@ -24,8 +24,12 @@ import { PARAGRAPH_BREAK_TOKEN } from '@hyday-capture/organize-engine'
  * 走 mapOutsideFences，fence 裡面刻意不動，標記於是永久留在 code block 裡，
  * 落地的程式碼變成一行 HYDAYPARABREAK 串。AI 對話頁整篇都是 code block，
  * 這條一定要擋（2026-09-14 在測試容器上重現）
+ *
+ * 可編輯的區塊也不能動：編輯器會把暫時插入的標記當成使用者輸入，改掉使用者的內容
+ * （2026-12-28 在 react.dev 的範例編輯器重現）
  */
-const BLOCK_SAFE_ANCESTORS = 'td, th, li, h1, h2, h3, h4, h5, h6, a, pre, code'
+const BLOCK_SAFE_ANCESTORS =
+  'td, th, li, h1, h2, h3, h4, h5, h6, a, pre, code, textarea, [contenteditable]:not([contenteditable="false"])'
 
 function isInsideBlockSafeAncestor(node: Node): boolean {
   const el = node.parentElement

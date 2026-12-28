@@ -24,7 +24,9 @@ const KEPT_ATTRIBUTES = new Set([
 /** 只選到內部時，要連外層一起帶上，才看得出是清單、表格或強調的文字 */
 const WRAPPERS = 'ul, ol, table, thead, tbody, tr, a, strong, b, em, i, code, del, s'
 /** 沒有對應的 Markdown，或是使用者看不到的內容 */
-const DROPPED = 'script, style, noscript, template, svg, select, object, embed, base, link, meta'
+const DROPPED = 'script, style, noscript, template, svg, select, object, embed, base, link, meta, .katex-html, .cm-gutters'
+/** 程式碼區塊，包含網頁上的 CodeMirror 編輯器 */
+const CODE_BLOCK = 'pre, .cm-content'
 /** 轉換器會轉成網址或嵌入語法的影片與貼文，其他 iframe 改成連結 */
 const EMBED_HOST = /(^|\.)(youtube(-nocookie)?\.com|youtu\.be|twitter\.com|x\.com)$/i
 const LINE_DISPLAY = /^(block|flex|grid|table-row|list-item)$/
@@ -40,7 +42,7 @@ function markFor(el: Element, range: Range, view: Window): string | undefined {
   if (el.tagName === 'IFRAME') return el.getBoundingClientRect().width <= 1 ? 'skip' : undefined
   if (el.tagName === 'IMG') return imageMark(el as HTMLImageElement)
   if (el.tagName === 'OL') return `start:${firstNumber(el as HTMLOListElement, range)}`
-  if (el.closest('pre')) return el.tagName !== 'PRE' && LINE_DISPLAY.test(display) ? 'line' : undefined
+  if (el.closest(CODE_BLOCK)) return !el.matches(CODE_BLOCK) && LINE_DISPLAY.test(display) ? 'line' : undefined
   return whiteSpace.startsWith('pre') && !el.closest('code') ? 'pre' : undefined
 }
 
@@ -92,7 +94,7 @@ function languageClass(pre: Element): string {
 function wrapped(content: DocumentFragment, range: Range, view: Window): Node {
   const start = elementOf(range.commonAncestorContainer)
   const doc = view.document
-  const pre = start.closest('pre')
+  const pre = start.closest(CODE_BLOCK)
   if (pre) {
     const code = doc.createElement('code')
     code.className = languageClass(pre)
@@ -175,11 +177,13 @@ function tidy(doc: Document, pageUrl: string, preserveNewlines: boolean): void {
     link.textContent = url ?? ''
     media.replaceWith(...(url ? [link] : []))
   }
-  for (const pre of doc.querySelectorAll('pre')) {
+  for (const block of doc.querySelectorAll(CODE_BLOCK)) {
     const code = doc.createElement('code')
-    code.className = languageClass(pre)
-    code.textContent = codeText(pre).replace(/\n$/, '')
-    pre.replaceChildren(code)
+    code.className = languageClass(block)
+    code.textContent = codeText(block).replace(/\n$/, '')
+    const pre = doc.createElement('pre')
+    pre.append(code)
+    block.replaceWith(pre)
   }
   const blocks = preserveNewlines ? [doc.body] : doc.querySelectorAll(`[${MARK}="pre"]`)
   for (const text of Array.from(blocks).flatMap((block) => textNodes(block))) {
@@ -190,7 +194,9 @@ function tidy(doc: Document, pageUrl: string, preserveNewlines: boolean): void {
   }
   // 有合併儲存格的表格會留成 HTML，轉換器還會把文字裡的標籤還原成真的標籤
   for (const table of doc.querySelectorAll('table:has([colspan], [rowspan])')) {
-    for (const text of textNodes(table)) text.data = text.data.replaceAll('<', '&#60;')
+    for (const text of textNodes(table)) {
+      text.data = text.data.replace(/&(?=(amp|lt|gt);)/g, '&#38;').replaceAll('<', '&#60;')
+    }
   }
   for (const list of doc.querySelectorAll(`[${MARK}^="start:"]`)) {
     list.setAttribute('start', list.getAttribute(MARK)!.slice('start:'.length))
