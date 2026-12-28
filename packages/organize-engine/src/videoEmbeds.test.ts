@@ -16,6 +16,12 @@ describe('convertVideoEmbedsToMarkdown', () => {
     ).toBe('[a b.mp4](https://cdn.example.com/a%20b.mp4?token=1&x=2)')
   })
 
+  it('以數字實體表示的 & 也還原，保留完整的網址參數', () => {
+    expect(
+      convertVideoEmbedsToMarkdown('<video src="https://cdn.example.com/a.mp4?Expires=1&#38;Signature=abc&#x26;k=2"></video>'),
+    ).toBe('[a.mp4](https://cdn.example.com/a.mp4?Expires=1&Signature=abc&k=2)')
+  })
+
   it('依文章網址解析相對與 protocol-relative MP4 網址', () => {
     const sourceUrl = 'https://www.example.com/posts/article'
     const input = [

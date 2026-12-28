@@ -3,7 +3,8 @@
  * 圍籬內的東西是字面內容，任何改寫都不該碰它。
  */
 
-const FENCE = /^```[\s\S]*?^```/gm
+/** 內容含有三個反引號時，圍籬會用更多反引號，結尾至少要和開頭一樣長 */
+const FENCE = /^(`{3,})(?!`)[\s\S]*?^\1/gm
 
 /** 對圍籬外的每個片段套用 fn，圍籬本身原樣保留後接回去 */
 export function mapOutsideFences(md: string, fn: (chunk: string) => string): string {

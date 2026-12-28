@@ -229,3 +229,31 @@ describe('rewriteImageUrls', () => {
     expect(out).toBe('![a](assets/x-abcd1234.png "標題")')
   })
 })
+
+describe('抽取器跳脫過的圖片網址', () => {
+  const markdown = '![圖](https://example.com/a\\(ch1,3\\).jpg) 與 ![](https://example.com/b\\).jpg)'
+
+  it('還原成可以下載的原網址', () => {
+    expect(findRemoteImageUrls(markdown)).toEqual([
+      'https://example.com/a(ch1,3).jpg',
+      'https://example.com/b).jpg',
+    ])
+  })
+
+  it('下載後改寫成本機路徑', () => {
+    expect(rewriteImageUrls(markdown, { 'https://example.com/a(ch1,3).jpg': 'a.jpg' })).toBe(
+      '![圖](assets/a.jpg) 與 ![](https://example.com/b\\).jpg)',
+    )
+  })
+
+  it('四個反引號的圍籬裡有三個反引號時，仍視為同一段程式碼', () => {
+    const fenced = '````md\n```js\n![](https://example.com/a.jpg)\n```\n![](https://example.com/b.jpg)\n````'
+    expect(findRemoteImageUrls(`${fenced}\n\n![](https://example.com/c.jpg)`)).toEqual(['https://example.com/c.jpg'])
+  })
+
+  it('外層連結仍拆得掉', () => {
+    expect(unwrapLinkedImages('[![](https://example.com/a\\(1\\).jpg)](https://example.com/p\\(2\\))')).toBe(
+      '![](https://example.com/a\\(1\\).jpg)',
+    )
+  })
+})
