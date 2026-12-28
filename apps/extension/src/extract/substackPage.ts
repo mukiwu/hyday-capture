@@ -7,12 +7,16 @@
 import { articleSource } from './articlePage'
 import { parseWithDefuddle } from './defuddle'
 import { hardenParagraphs } from './hardenParagraphs'
+import { loadMarkdownConverter } from './markdownConverter'
 import type { Page, Source } from './source'
+import { withoutCollectionEmbeds } from './youtubeCollection'
 
 const BODY = '.available-content .body.markup'
 const SUBTITLE = 'article .subtitle'
-const PAYWALL = '[data-testid="paywall"]'
-const PLAYER = 'audio[data-testid="audio-element"]'
+/** 部分刊物自訂了付費牆的樣式，沒有標記，只有登入後閱讀這一篇的連結 */
+const PAYWALL = '[data-testid="paywall"], article a[href*="isSignInAttempt=true"][href*="source_post_id="]'
+/** 不用播放器判斷：影片形式的 Podcast 沒有音訊播放器，有朗讀功能的一般文章反而有 */
+const PODCAST = '.podcast-post'
 
 /** 不帶參數的網址，並編碼會被當成 Markdown 語法的字元；不是網頁位址時回 undefined */
 function plainUrl(href: string): string | undefined {
@@ -56,16 +60,19 @@ async function visibleBody({ document, url }: Page): Promise<string> {
   }
   isolated.body.append(article)
   const { content } = await parseWithDefuddle(isolated, { url, contentSelector: 'article' })
-  const markdown = content?.trim()
-  const subtitle = document.querySelector(SUBTITLE)?.textContent?.trim()
-  return markdown && subtitle ? `### ${subtitle}\n\n${markdown}` : (markdown ?? '')
+  const toMarkdown = await loadMarkdownConverter()
+  // 抽取器會移除單獨的標題，正文只有標題時直接轉換
+  const markdown = content?.trim() || toMarkdown(withoutCollectionEmbeds(article.innerHTML), url).trim()
+  const subtitle = isolated.createElement('h3')
+  subtitle.textContent = document.querySelector(SUBTITLE)?.textContent?.replace(/\s+/g, ' ').trim() ?? ''
+  return markdown ? `${toMarkdown(subtitle.outerHTML, url)}\n\n${markdown}`.trim() : ''
 }
 
 export const substackSource: Source = {
   matches: ({ document }) => document.querySelector(BODY) !== null,
   async extract(page) {
     const paywalled = page.document.querySelector(PAYWALL) !== null
-    const podcast = page.document.querySelector(PLAYER) !== null
+    const podcast = page.document.querySelector(PODCAST) !== null
     const article = await articleSource.extract(page)
     if (!paywalled && !podcast) return article
 
