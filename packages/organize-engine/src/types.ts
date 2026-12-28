@@ -27,10 +27,4 @@ export type ExtractedContent = {
    * 逐字稿本身不落地，引擎只從中抽章節大綱，見 youtubeChapterOutline
    */
   transcriptMarkdown?: string
-  // 以下為 issue #4 模板引擎新增的可選欄位，由宿主 adapter（content script）先抽好。
-  // 引擎不碰 DOM，只讀這些 already-extracted 字串。
-  /** 頁面 schema.org @type（可多個），供模板 schemaOrg trigger 比對 */
-  schemaOrgTypes?: string[]
-  /** meta 標籤鍵值（例如 og:title、twitter:card），供 {{meta:key}} 變數取值 */
-  meta?: Record<string, string>
 }

@@ -1,4 +1,6 @@
-import type { ExtractedContent, YouTubeVideo } from '@hyday-capture/organize-engine'
+import { parseYouTubeUrl, type ExtractedContent, type YouTubeVideo } from '@hyday-capture/organize-engine'
+import { parseWithDefuddle } from './defuddle'
+import { clean, type Page, type Source } from './source'
 
 export type YouTubePageMetadata = Partial<Pick<ExtractedContent, 'title' | 'author' | 'published' | 'description'>>
 
@@ -147,4 +149,52 @@ export function extractYouTubePageMetadata(document: Document, video: YouTubeVid
       metaContent(document, 'meta[itemprop="uploadDate"]'),
     description: descriptionFallback(document),
   }
+}
+
+/**
+ * 向 Defuddle 的 YouTube extractor 要字幕 Markdown（`### 章節` 加 `**0:04**` 句首時間戳）。
+ * 逐字稿本身不落地，引擎只從中抽章節大綱，見 organize-engine 的 youtubeChapterOutline。
+ *
+ * 只有 parseAsync 跑得到這條：extractor 靠 InnerTube API 取字幕軌，同步 parse 抽出來的
+ * 正文是空的（實測 wordCount 0）。這是額外的網路往返，抽不到或超時就當作沒有字幕——
+ * 影片連結與描述才是主體，字幕是加分項，不能讓它把整次擷取拖垮。
+ */
+async function transcriptMarkdown({ document, url }: Page): Promise<string | undefined> {
+  try {
+    const result = await parseWithDefuddle(document, { url })
+    // 認逐字稿資料，不認 extractorType：後者取自類別名稱，打包後會被縮短而比對不到。
+    // 也不認有沒有內容：extractor 沒接手時 Defuddle 會拿頁面上的推薦影片、留言去湊
+    // 一份「正文」，那種東西當字幕解析只會生出假章節
+    if (!result.variables?.transcript) return undefined
+    return clean(result.content)
+  } catch (err) {
+    console.warn('[hyday-capture] YouTube 字幕抽取失敗，只留影片連結與描述', err)
+    return undefined
+  }
+}
+
+/**
+ * YouTube 頁面不是文章；正文交給 Hyday 的裸 URL → embed seam，描述與字幕
+ * 另存 metadata，由 raw clipping 轉成可點的時間戳與章節大綱。
+ * 走這條而不是原生抽取，留言與推薦影片才不會被誤當成原文。
+ */
+export const youtubeSource: Source = {
+  matches: (url) => parseYouTubeUrl(url) !== null,
+  async extract(page) {
+    const video = parseYouTubeUrl(page.url)
+    if (!video) throw new Error('不是 YouTube 單支影片的網址')
+    const metadata = extractYouTubePageMetadata(page.document, video)
+    return {
+      contentMarkdown: video.url,
+      metadata: {
+        url: page.url,
+        domain: new URL(page.url).hostname,
+        title: clean(metadata.title) ?? clean(page.document.title) ?? video.url,
+        author: clean(metadata.author),
+        published: clean(metadata.published),
+        description: metadata.description,
+        transcriptMarkdown: await transcriptMarkdown(page),
+      },
+    }
+  },
 }

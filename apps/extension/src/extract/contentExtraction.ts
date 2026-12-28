@@ -1,15 +1,11 @@
 import {
   applyParagraphBreaks,
   convertVideoEmbedsToMarkdown,
-  parseYouTubeUrl,
   unwrapLinkedImages,
 } from '@hyday-capture/organize-engine'
 
 /** 把 Defuddle 的正文整理成可寫入原料檔的 Markdown，空正文視為抽取失敗。 */
 export function normalizeExtractedMarkdown(raw: string, sourceUrl?: string): string {
-  const youtube = sourceUrl ? parseYouTubeUrl(sourceUrl) : null
-  if (youtube) return youtube.url
-
   const markdown = convertVideoEmbedsToMarkdown(
     unwrapLinkedImages(applyParagraphBreaks(raw)),
     sourceUrl,

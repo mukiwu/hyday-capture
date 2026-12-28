@@ -11,6 +11,8 @@
  * 2. 在 Reel 牆上滑到下一支時網址會換、script 不會跟著換，只能讀畫面上那張卡片
  */
 
+import { clean, type Source } from './source'
+
 const FACEBOOK_HOST = /(^|\.)facebook\.com$/i
 const TITLE_MAX = 60
 
@@ -270,4 +272,27 @@ export async function extractFacebookVideo(document: Document, videoId: string):
   const video = fromScripts(document, videoId)
   if (video?.caption || video?.author) return video
   return { ...video, ...(await fromCard(document)) }
+}
+
+/** Reel 牆與 watch 頁都不是文章，原生抽取只會撈到按讚數與播放控制項 */
+export const facebookVideoSource: Source = {
+  matches: (url) => parseFacebookVideoUrl(url) !== undefined,
+  async extract(page) {
+    const target = parseFacebookVideoUrl(page.url)
+    if (!target) throw new Error('不是 Facebook 單支影片的網址')
+    const [video, embedBlocked] = await Promise.all([
+      extractFacebookVideo(page.document, target.id),
+      isEmbedBlocked(target.url),
+    ])
+    return {
+      contentMarkdown: facebookVideoMarkdown(target.url, video.caption, { embedBlocked }),
+      metadata: {
+        url: target.url,
+        domain: new URL(page.url).hostname,
+        title: facebookVideoTitle(video.caption, video.author),
+        author: clean(video.author),
+        published: clean(video.published),
+      },
+    }
+  },
 }

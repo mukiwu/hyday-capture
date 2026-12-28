@@ -8,6 +8,9 @@
  * 但 Notion 自己知道格式：它的 copy handler 會把選取內容轉成乾淨的語意 HTML。
  * 所以這條路不自己翻譯 DOM，改成問 Notion 要它自己的那份。
  */
+import { articleSource } from './articlePage'
+import { loadMarkdownConverter } from './markdownConverter'
+import type { Page, ParsedPage, Source } from './source'
 
 /** Notion 自家網域；公開分享頁走 *.notion.site 子網域 */
 const NOTION_HOSTS = new Set([
@@ -258,4 +261,47 @@ export async function withNotionFallback<T>(
     console.warn('[hyday-capture] Notion 路徑失敗，改用原生抽取', err)
   }
   return parseNative()
+}
+
+/**
+ * Notion 不是文章型頁面：格式全在 CSS 裡，原生抽取讀 DOM 只會拿到沒有符號的條列與
+ * 掉光的粗體。改成問 Notion 要它 copy handler 產的語意 HTML，再轉 Markdown。
+ * 這條路任何一步不成立都回 null，退回原生抽取由 withNotionFallback 保證。
+ */
+async function parseNotionPage({ document, url }: Page): Promise<ParsedPage | null> {
+  const html = await notionContentHtml(document)
+  if (!html) return null
+
+  // 跟原生抽取共用同一個 markdown 轉換器（turndown），輸出風格才一致
+  const toMarkdown = await loadMarkdownConverter()
+  const contentMarkdown = toMarkdown(html, url)
+  if (!contentMarkdown.trim()) return null
+
+  return {
+    contentMarkdown,
+    metadata: {
+      url,
+      domain: new URL(url).hostname,
+      // 標題退回網址而不是 document.title：走到這裡代表網頁標題只剩「Notion」兩個字，
+      // 拿它當筆記標題比拿網址還沒用
+      title: notionTitleFrom(document.title) ?? url,
+      // 作者與發布時間 Notion 頁面沒有可靠來源；description 的 meta 是 Notion 全站共用的
+      // 產品介紹句，抓進來會讓每篇筆記的摘要都一樣，寧可留空（同 YouTube 那條的整站 meta 問題）
+    },
+  }
+}
+
+export const notionSource: Source = {
+  matches: isNotionUrl,
+  extract: (page) =>
+    withNotionFallback(
+      () => parseNotionPage(page),
+      async () => {
+        const native = await articleSource.extract(page)
+        // 退回時 Defuddle 會拿 Notion 全站的 og:title（Where teams and agents work together）
+        // 當標題，落檔連是哪一篇都看不出來（2026-09-06 實案）。網頁標題才是這一頁的名字
+        const title = notionTitleFrom(page.document.title)
+        return title ? { ...native, metadata: { ...native.metadata, title } } : native
+      },
+    ),
 }
