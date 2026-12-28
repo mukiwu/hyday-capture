@@ -396,15 +396,49 @@ describe('extractFacebookPost', () => {
     })
   })
 
-  it('影片貼文保留影片網址，時間連結尚未載入時以影片網址當來源', async () => {
-    render(`<div role="main">${post({
+  it('影片貼文保留影片網址；時間連結尚未載入時不存，附的影片可能是別人的', async () => {
+    const html = (time: string) => `<div role="main">${post({
       message: '<div dir="auto">影片說明 <a href="/reel/999">其他影片</a></div>',
       rest: '<a href="/demo.page/videos/123456/?__tn__=x">播放</a><video></video>',
-    }).replace(`${POST}?__cft__=track`, '#')}</div>`)
-    expect(await extractFacebookPost(document, PAGE)).toMatchObject({
-      url: 'https://www.facebook.com/watch/?v=123456',
-      contentMarkdown: '影片說明 其他影片\n\nhttps://www.facebook.com/watch/?v=123456',
-    })
+    }).replace(`${POST}?__cft__=track`, time)}</div>`
+    const video = 'https://www.facebook.com/watch/?v=123456'
+    for (const [time, url] of [[POST, POST], ['/demo.page/videos/123456/', video]] as const) {
+      render(html(time))
+      expect(await extractFacebookPost(document, PAGE)).toMatchObject({ url, contentMarkdown: `影片說明 其他影片\n\n${video}` })
+    }
+    render(html('#'))
+    expect(await extractFacebookPost(document, PAGE)).toBeUndefined()
+    expect((await readSelectedPost(...select(messages()[0]!), PAGE))?.url).toBe(PAGE)
+  })
+
+  it('名稱與內文之間有指向不同內容的連結時，無法確定是哪一篇，不存', async () => {
+    const own = `${PAGE}/posts/pfbidOwn`
+    const html = post({ message: '<div dir="auto">貼文</div>', link: own }).replace('</h3></div>', `</h3></div><a href="${POST}">別篇貼文</a>`)
+    render(`<div role="main">${html}</div>`)
+    expect(await extractFacebookPost(document, POST)).toBeUndefined()
+    expect(await extractFacebookPost(document, PAGE)).toBeUndefined()
+    expect((await readSelectedPost(...select(messages()[0]!), PAGE))?.url).toBe(PAGE)
+  })
+
+  it('其他網站的照片網址不當成來源', async () => {
+    render(`<div role="main">${post({ message: '貼文', link: 'https://example.com/photo/1' })}</div>`)
+    expect(await extractFacebookPost(document, PAGE)).toBeUndefined()
+  })
+
+  it('沒有個人頁連結的匿名名稱不當成作者，貼文不存', async () => {
+    render(`<div role="main">${post({ message: '<div dir="auto">貼文</div>' }).replace('<a href="/demo.page">示範作者</a>', '匿名成員')}</div>`)
+    expect(await extractFacebookPost(document, PAGE)).toBeUndefined()
+    expect(await readSelectedPost(...select(messages()[0]!), PAGE)).not.toHaveProperty('author')
+  })
+
+  it('留言附的貼文預覽不影響貼文，分享者自己寫的文字選取時不記作者', async () => {
+    const card = '<div data-ad-rendering-role="profile_name"><a href="/other">其他作者</a></div>'
+    render(`<div role="main">${post({ message: '貼文', rest: comment(card) })}</div>`)
+    expect((await extractFacebookPost(document, PAGE))?.contentMarkdown).toBe('貼文')
+    const inner = post({ author: '原作者', images: '<img src="https://cdn.example/1.jpg" data-width="800">' })
+    render(`<div role="main">${post({ message: '<div dir="auto">我的想法</div>', rest: inner })}</div>`)
+    expect(await extractFacebookPost(document, PAGE)).toBeUndefined()
+    expect(await readSelectedPost(...select(messages()[0]!), PAGE)).not.toHaveProperty('author')
   })
 
   it('粉絲專頁只載入一篇貼文時，結果也顯示作者', async () => {

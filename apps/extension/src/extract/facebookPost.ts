@@ -106,10 +106,10 @@ function messagesIn(article: Element): HTMLElement[] {
   return marked.filter((el) => !marked.some((other) => other !== el && other.contains(el)))
 }
 
-/** 分享的原貼文可能和分享者並列，也可能包在內層的 article 裡。留言沒有名稱與內文的標記 */
+/** 分享的原貼文可能和分享者並列，也可能包在內層的 article 裡。留言也在內層，但時間連結帶有留言編號 */
 function isShare(article: Element): boolean {
   return nameBlocks(article).length > 1 || messagesIn(article).length > 1 ||
-    Array.from(article.querySelectorAll(ARTICLE)).some((inner) => inner.querySelector(AUTHOR) && inner.querySelector(MESSAGE))
+    Array.from(article.querySelectorAll(ARTICLE)).some((inner) => inner.querySelector(AUTHOR) && !inner.querySelector('a[href*="comment_id="]'))
 }
 
 /** 還沒載入網址的連結沒有 href、是 `#` 或只有參數，解析後會變成目前網址，不能拿來比對 */
@@ -123,23 +123,32 @@ function pathOf(a: HTMLAnchorElement | null | undefined): string {
   return href && URL.canParse(href) ? new URL(href).pathname : ''
 }
 
+/** 連結指向的貼文、影片或照片，去掉追蹤參數。其他連結回 undefined */
+function targetOf(a: HTMLAnchorElement): string | undefined {
+  const href = loadedHref(a)
+  if (!href || !URL.canParse(href) || !HOST.test(new URL(href).hostname)) return undefined
+  return permalink(href)?.url ?? parseFacebookVideoUrl(href)?.url ??
+    (PHOTO_PATH.test(new URL(href).pathname) ? withoutTracking(href) : undefined)
+}
+
 /**
  * 貼文自己的時間連結，指向哪一篇只由它決定。
  *
  * 它是名稱之後第一個指向貼文、影片或照片的連結，在內文與原作者之前（2026-12-28 實測，含分享貼文）。
  * 沒有網址的連結可能是追蹤這類操作，也可能是還沒載入的時間連結，兩者無法分辨，所以略過。
- * 內文與原作者都沒有時無法判斷標頭到哪裡結束，不猜測
+ * 內文與原作者都沒有時無法判斷標頭到哪裡結束，有好幾個不同的連結時無法判斷是哪一個，都不猜測
  */
 function timeLink(article: Element): HTMLAnchorElement | undefined {
   const own = ownedBy(article)
   const [name, original] = nameBlocks(article)
   const ends = [original, messagesIn(article)[0]].filter((el) => el !== undefined)
   if (!name || ends.length === 0) return undefined
-  return Array.from(article.querySelectorAll('a')).find((a) => {
+  const links = Array.from(article.querySelectorAll('a')).filter((a) => {
     if (!own(a) || name.contains(a) || !isAfter(a, name)) return false
     if (ends.some((end) => end.contains(a) || isAfter(a, end))) return false
-    return PHOTO_PATH.test(pathOf(a)) || Boolean(permalink(loadedHref(a) ?? '') ?? parseFacebookVideoUrl(loadedHref(a) ?? ''))
+    return targetOf(a) !== undefined
   })
+  return new Set(links.map(targetOf)).size === 1 ? links[0] : undefined
 }
 
 function permalinkOf(article: Element): Permalink | undefined {
@@ -147,10 +156,10 @@ function permalinkOf(article: Element): Permalink | undefined {
   return permalink((link && loadedHref(link)) ?? '')
 }
 
-/** 只有一張照片的貼文，時間連結可能指向照片 */
-function photoUrl(article: Element): string | undefined {
+/** 貼文的網址。影片與單張照片的貼文，時間連結可能指向影片或照片 */
+function sourceUrl(article: Element): string | undefined {
   const link = timeLink(article)
-  return PHOTO_PATH.test(pathOf(link)) ? withoutTracking(link!.href) : undefined
+  return link && targetOf(link)
 }
 
 /** 貼文附的影片。內文裡提到的其他影片連結不算 */
@@ -245,7 +254,8 @@ function postAuthor(article: Element): Element | undefined {
 }
 
 function nameIn(author: Element | undefined): string | undefined {
-  return (author?.querySelector('a') ?? author)?.textContent?.trim() || undefined
+  // 沒有個人頁連結的名稱是匿名成員
+  return (author?.closest('a') ?? author?.querySelector('a'))?.textContent?.trim() || undefined
 }
 
 function titleFrom(markdown: string, author: string | undefined): string {
@@ -351,7 +361,7 @@ export async function readSelectedPost(
   const name = byAuthor ? nameIn(author) : undefined
   return {
     // 讀不到貼文網址時記作者的頁面，不記目前網址：那可能是另一篇貼文
-    url: permalinkOf(post)?.url ?? photoUrl(post) ?? (shared ? undefined : videoIn(post)) ?? profileUrl(author) ?? withoutTracking(pageUrl),
+    url: sourceUrl(post) ?? profileUrl(author) ?? withoutTracking(pageUrl),
     title: shared || !message ? selectedTitle : titleFrom(await messageMarkdown(message, pageUrl), nameIn(author)),
     ...(name && { author: name }),
   }
@@ -373,8 +383,9 @@ export async function extractFacebookPost(
       ? postAtCenter(posts, document)
       : undefined
   if (!article || isShare(article) || messagesIn(article).length === 0) return undefined
-  // 影片貼文的時間連結還沒載入時，影片網址就是來源
-  if (!timeLink(article) && !videoIn(article)) return undefined
+  // 不以附的影片代替貼文網址，那可能是別人的影片
+  const source = sourceUrl(article)
+  if (!source) return undefined
   // 匿名發文沒有作者，改由使用者選取
   const name = nameIn(postAuthor(article))
   if (!name) return undefined
@@ -419,7 +430,7 @@ export async function extractFacebookPost(
     .join('\n\n')
 
   return {
-    url: (page ?? permalinkOf(article))?.url ?? photoUrl(article) ?? video ?? withoutTracking(pageUrl),
+    url: page?.url ?? source,
     title: titleFrom(text, name),
     author: name,
     contentMarkdown,
