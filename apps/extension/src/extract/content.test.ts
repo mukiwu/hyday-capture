@@ -493,6 +493,7 @@ describe('打包後的 content script', () => {
 
   describe('擷取選取內容', () => {
     const select = async (body: string, pick: (window: Window) => void, url = 'https://example.com/blog/post') => {
+      let html = ''
       let after = ''
       let before = ''
       let selected = ''
@@ -503,6 +504,7 @@ describe('打包後的 content script', () => {
         message: { type: 'HYDAY_EXTRACT_SELECTION' },
         prepare: (window) => {
           pick(window)
+          html = window.document.body.innerHTML
           before = window.getSelection()!.toString()
         },
         inspect: (window) => {
@@ -511,7 +513,7 @@ describe('打包後的 content script', () => {
         },
       })
       if (!response.ok) throw new Error(response.error)
-      expect(after).toBe(body)
+      expect(after).toBe(html)
       expect(selected).toBe(before)
       return response.data.contentMarkdown
     }
@@ -668,7 +670,7 @@ describe('打包後的 content script', () => {
         range.setEnd(window.document.getElementById('p')!.lastChild!, 4)
         window.getSelection()!.addRange(range)
       }
-      expect(await select(`<p id="p">前面 ${katex(source)} 是方程式</p>`, from)).toMatch(/^\$E\\lt img\$ 是方程$/)
+      expect(await select(`<p id="p">前面 ${katex(source)} 是方程式</p>`, from)).toMatch(/^\$E< img\$ 是方程$/)
       expect(await select(`<p id="p">前面 ${katex('')} 是方程式</p>`, from)).toMatch(/mc 是方程$/)
     })
 
@@ -712,11 +714,47 @@ describe('打包後的 content script', () => {
     it.each([
       ['a$ [按這裡](javascript:run()) $b', '$a$ [按這裡] (javascript:run()) $b$'],
       ['x [按這裡](javascript:run())\\', '$x [按這裡] (javascript:run())\\$'],
-      ['&lt;<!-- -->img src=x onerror=run()&gt;', '$\\lt img src=x onerror=run()>$'],
+      ['&lt;<!-- -->img src=x onerror=run()&gt;', '$< img src=x onerror=run()>$'],
       ['\\text{if $x&gt;0$} \\$5', '$\\text{if $x>0$} \\$5$'],
     ])('公式的文字不會變成標籤或連結，一般寫法不變：%s', async (tex, expected) => {
       const math = `<math><semantics><mi>a</mi><annotation encoding="application/x-tex">${tex}</annotation></semantics></math>`
       expect(await select(`<div id="pick"><p>一 ${math}</p></div>`, all)).toBe(`一 ${expected}`)
+    })
+
+    it('重新解析 HTML 之後不會多出標籤或危險連結', async () => {
+      const markdown = await select('<div id="pick"><p>前文</p><p id="a"></p></div>', (window) => {
+        const doc = window.document as unknown as Document
+        const frame = doc.createElement('iframe')
+        frame.setAttribute('src', 'https://www.youtube.com/embed/aaaaaaaaaaa')
+        frame.getBoundingClientRect = () => ({ width: 600, height: 300 }) as DOMRect
+        frame.append(doc.createTextNode('</iframe><svg onload=run()></svg><a href="javascript:run()">一</a>'))
+        const upper = doc.createElementNS('http://www.w3.org/1999/xhtml', 'A')
+        upper.setAttribute('href', 'javascript:run()')
+        upper.textContent = '二'
+        doc.getElementById('a')!.append(frame, upper)
+        all(window)
+      })
+      expect(markdown).toContain('二')
+      expect(markdown).not.toMatch(/svg|javascript|run\(/)
+    })
+
+    it('每行是 grid 項目的程式碼，行與行之間不多出空行', async () => {
+      const line = (text: string) => `<span data-line="" style="display: block;">${text}</span>`
+      expect(
+        await select(`<pre id="pick"><code style="display: grid;">${line('a {')}\n${line(' ')}\n${line('}')}</code></pre>`, all),
+      ).toBe('```\na {\n \n}\n```')
+    })
+
+    it('行內程式碼不會因為 class 而當成公式', async () => {
+      expect(await select('<p id="pick">用 <code class="math">&lt;img src=x&gt;</code></p>', all)).toBe('用 `<img src=x>`')
+    })
+
+    it('合併儲存格表格裡的程式碼有空行時，仍留在表格內', async () => {
+      const markdown = await select(
+        '<div id="pick"><table><tbody><tr><td colspan="2"><pre>a\n\n[x](javascript:run())</pre></td></tr></tbody></table></div>',
+        all,
+      )
+      expect(markdown).toContain('a&#10;&#10;[x]')
     })
 
     it('沒有原始寫法的公式照常轉換，不會變成標籤', async () => {

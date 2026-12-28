@@ -78,6 +78,7 @@ function copySelected(range: Range, view: Window, doc: Document): DocumentFragme
   const copy = (node: Node): Node | undefined => {
     if (!range.intersectsNode(node)) return undefined
     if (node.nodeType === 3) {
+      if (isBetweenGridLines(node as Text, view)) return undefined
       const start = node === range.startContainer ? range.startOffset : 0
       const end = node === range.endContainer ? range.endOffset : undefined
       return doc.createTextNode((node as Text).data.slice(start, end))
@@ -86,7 +87,8 @@ function copySelected(range: Range, view: Window, doc: Document): DocumentFragme
     const el = doc.importNode(node, false) as Element
     const mark = markFor(node as Element, range, view)
     if (mark) el.setAttribute(MARK, mark)
-    if (mark !== 'skip') el.append(...copyChildren(node))
+    // iframe 裡的文字輸出成 HTML 時不跳脫，會變成真的標籤
+    if (mark !== 'skip' && el.tagName !== 'IFRAME') el.append(...copyChildren(node))
     return el
   }
   const copyChildren = (node: Node) => Array.from(node.childNodes, copy).filter((child) => child !== undefined)
@@ -94,6 +96,13 @@ function copySelected(range: Range, view: Window, doc: Document): DocumentFragme
   const content = doc.createDocumentFragment()
   content.append(...copyChildren(elementOf(range.commonAncestorContainer)))
   return content
+}
+
+/** 每行是 grid 或 flex 項目的程式碼，行與行之間的換行字元不會顯示 */
+function isBetweenGridLines(text: Text, view: Window): boolean {
+  const parent = text.parentElement
+  if (!parent || text.data.trim() || !parent.closest(CODE_BLOCK)) return false
+  return /grid|flex/.test(view.getComputedStyle(parent).display)
 }
 
 function elementOf(node: Node): Element {
@@ -265,7 +274,11 @@ function tidy(doc: Document, pageUrl: string, preserveNewlines: boolean): void {
   }
   // 有合併儲存格的表格會留成 HTML，轉換器還會把文字裡的標籤還原成真的標籤
   for (const table of doc.querySelectorAll('table:has([colspan], [rowspan]):not(:has(table))')) {
-    for (const text of textNodes(table)) text.data = text.data.replaceAll('&', '&#38;').replaceAll('<', '&#60;')
+    for (const text of textNodes(table)) {
+      text.data = text.data.replaceAll('&', '&#38;').replaceAll('<', '&#60;')
+      // HTML 遇到空行就結束，後面的內容會變成 Markdown
+      if (text.parentElement?.closest('pre')) text.data = text.data.replaceAll('\n', '&#10;')
+    }
   }
   for (const list of doc.querySelectorAll(`[${MARK}^="start:"]`)) {
     list.setAttribute('start', list.getAttribute(MARK)!.slice('start:'.length))
@@ -273,14 +286,17 @@ function tidy(doc: Document, pageUrl: string, preserveNewlines: boolean): void {
   // 轉換器會把複雜的表格與影片原樣留成 HTML，只保留內容需要的屬性
   for (const el of doc.body.querySelectorAll('*')) {
     for (const name of el.getAttributeNames()) {
-      if (!KEPT_ATTRIBUTES.has(name) && !(name === 'class' && el.tagName === 'CODE')) el.removeAttribute(name)
+      // 其他 class 會讓轉換器把程式碼當成公式
+      const language = name === 'class' && el.tagName === 'CODE' ? el.className.match(/\blang(uage)?-\S+/)?.[0] : undefined
+      if (language) el.className = language
+      else if (!KEPT_ATTRIBUTES.has(name)) el.removeAttribute(name)
     }
   }
 }
 
 /** 公式可能提早結束，後面的文字就會當成 Markdown。拆開標籤與連結語法，空白不影響公式的顯示 */
 function safeTex(tex: string): string {
-  return tex.replace(/<(?=[a-z/!?])/gi, '\\lt ').replace(/\](?=[([:])/g, '] ')
+  return tex.replace(/<(?=[a-z/!?])/gi, '< ').replace(/\](?=[([:])/g, '] ')
 }
 
 function textNodes(root: Element): Text[] {
@@ -332,6 +348,8 @@ export async function selectionMarkdown(
   const root = elementOf(range.commonAncestorContainer)
   const detached = document.implementation.createHTMLDocument()
   detached.body.append(wrapped(copySelected(range, view, detached), range, view, detached))
+  // 轉換器會重新解析一次 HTML。先解析再清理，兩邊看到的元素才會相同
+  detached.body.innerHTML = detached.body.innerHTML
   tidySource?.(detached.body, url)
   tidy(detached, url, markFor(root, range, view) === 'pre')
   hardenParagraphs(detached)
