@@ -430,6 +430,60 @@ describe('打包後的 content script', () => {
       expect(markdown).toBe('第一段\n\n第二段')
     })
 
+    it('開頭的一級標題保留，標題旁只有圖示的錨點不影響分段', async () => {
+      const markdown = await select(
+        '<div id="pick"><h1>章節</h1><p>內文</p><h2>安裝<a href="#install"><svg><title>連結</title></svg></a></h2><p>第一段</p></div>',
+        all,
+      )
+      expect(markdown).toBe('# 章節\n\n內文\n\n## 安裝\n\n第一段')
+    })
+
+    it('每行一個區塊元素的程式碼保留換行、空行與縮排', async () => {
+      const block = 'style="display: block;"'
+      for (const code of [
+        `<span ${block}>npm install</span><span ${block}></span><span ${block}>  npm start</span>`,
+        `<span ${block}>npm install<br></span><span ${block}><br></span><span ${block}>  npm start<br></span>`,
+        '<span>npm install</span>\n\n<span>  npm start</span>',
+      ]) {
+        const html = `<div id="pick" style="white-space: pre-wrap;"><pre class="language-sh"><code>${code}</code></pre></div>`
+        expect(await select(html, all)).toBe('```sh\nnpm install\n\n  npm start\n```')
+      }
+    })
+
+    it('只選取強調或連結本身的文字時保留格式，從清單中間選取時保留編號', async () => {
+      expect(await select('<p>前 <a href="/docs"><strong id="pick">文件</strong></a> 後</p>', all)).toBe(
+        '[**文件**](https://example.com/docs)',
+      )
+      const markdown = await select('<ol><li>一</li><li>二</li><li>三</li></ol>', (window) => {
+        const items = window.document.querySelectorAll('li')
+        const range = window.document.createRange()
+        range.setStart(items[1]!.firstChild!, 0)
+        range.setEnd(items[2]!.firstChild!, 1)
+        window.getSelection()!.addRange(range)
+      })
+      expect(markdown).toBe('2. 二\n3. 三')
+    })
+
+    it('收合的區塊與下拉選單的選項不存', async () => {
+      const markdown = await select(
+        '<div id="pick"><p>看得到</p><details><summary>標題</summary>收合的文字</details><select><option>選項</option></select></div>',
+        all,
+      )
+      expect(markdown).toBe('看得到\n\n標題')
+    })
+
+    it('頁面的 HTML 不會變成筆記裡可執行的標籤或危險的網址', async () => {
+      const markdown = await select(
+        '<div id="pick"><table><tbody><tr><td colspan="2">&lt;img src=x onerror=run()&gt;</td></tr></tbody></table>' +
+          '<iframe src="javascript:run()"></iframe><iframe src="https://ads.example/x?id=1"></iframe>' +
+          '<img src="https://example.com/a.png" alt="圖](x) [y"></div>',
+        all,
+      )
+      expect(markdown).toContain('&#60;img src=x onerror=run()>')
+      expect(markdown).not.toMatch(/<img|<iframe|javascript:/)
+      expect(markdown).toContain('![圖 (x) y](https://example.com/a.png)')
+    })
+
     it('只選取圖片也能擷取', async () => {
       expect(await select('<div id="pick"><img src="https://example.com/a.png" alt=""></div>', all)).toBe(
         '![](https://example.com/a.png)',
