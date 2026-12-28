@@ -241,16 +241,16 @@ describe('打包後的 content script', () => {
 
   describe('Substack', () => {
     const paragraph = '<p>這是示範電子報的段落，用來讓擷取器判斷正文範圍，內容足夠長才會被當成文章。</p>'.repeat(6)
-    const PAYWALL = `<div class="paywall" data-testid="paywall"><h2>This post is for paid subscribers</h2>
-      <a href="/subscribe">Subscribe</a><a href="/signin">Sign in</a></div>`
+    const comments = `<div class="comments">${'<p>讀者的留言，內容比節目說明還要長很多。</p>'.repeat(10)}</div>`
     const capture = async (
       body: string,
-      { after = '', head = '', query = '', kind = 'newsletter-post', subtitle = '示範副標題' } = {},
+      { after = '', head = '', query = '', kind = 'podcast-post', subtitle = '示範副標題' } = {},
     ) => {
       const response = await extractFromPage(packaged, {
         url: `https://letter.example.com/p/demo${query}`,
-        html: `<html><head><title>示範電子報</title><meta name="author" content="示範作者"><meta name="description" content="${subtitle}">${head}</head><body>
-          <nav>首頁 封存 關於</nav><article class="${kind} post"><h1 class="post-title">示範電子報</h1><h3 class="subtitle">${subtitle}</h3>
+        html: `<html><head><title>示範電子報</title><meta name="author" content="示範作者">
+          <meta name="description" content="${subtitle}">${head}</head><body>
+          <nav>首頁 封存 關於</nav><article class="${kind} post"><h1 class="post-title">示範電子報</h1>
           <div class="available-content"><div class="body markup" dir="auto">${body}</div></div>${after}</article>
           <footer>© 2026 示範電子報 Privacy Terms</footer></body></html>`,
         fetch: async () => new Response(''),
@@ -258,122 +258,49 @@ describe('打包後的 content script', () => {
       if (!response.ok) throw new Error(response.error)
       return response.data
     }
+    const LISTEN = '[收聽音訊](https://letter.example.com/p/demo)'
 
-    it('付費文章在預覽之後註明只到付費牆為止', async () => {
-      const { contentMarkdown } = await capture(paragraph.repeat(6), { after: PAYWALL })
-      expect(contentMarkdown).toMatch(/^### 示範副標題\n\n這是示範電子報的段落/)
-      expect(contentMarkdown).toMatch(/\n\n> 這是付費文章，內容只到付費牆為止$/)
-      expect(contentMarkdown).not.toContain('Privacy')
-    })
-
-    it('預覽只有一句話時不混入頁首與頁尾', async () => {
-      const { contentMarkdown } = await capture('<p>只有一句預覽</p>', { after: PAYWALL })
-      expect(contentMarkdown).toBe('### 示範副標題\n\n只有一句預覽\n\n> 這是付費文章，內容只到付費牆為止')
-    })
-
-    it('不論預覽多長，都不存付費牆、隱藏的文字與結構化資料裡的全文', async () => {
-      const full = `隱藏的全文${'，付費才看得到'.repeat(300)}`
-      const words = '<p>International subscribers frequently appreciate extraordinarily comprehensive technological documentation.</p>'
-      for (const preview of ['<p>一句</p>', words.repeat(12), paragraph.repeat(6)]) {
-        const { contentMarkdown } = await capture(`${preview}<p style="visibility:hidden">${full}</p><div style="display:none"><p>${full}</p></div>`, {
-          after: `${PAYWALL}<div hidden>${full}</div>`,
-          head: `<script type="application/ld+json">${JSON.stringify({ '@type': 'Article', articleBody: full })}</script>`,
-        })
-        expect(contentMarkdown).not.toMatch(/隱藏的全文|paid subscribers|Subscribe|Privacy/)
-      }
-    })
-
-    it('預覽只有圖片或影片時仍算有預覽', async () => {
-      for (const [html, expected] of [
-        ['<img src="https://cdn.example.com/1.jpg" alt="圖">', '![圖](https://cdn.example.com/1.jpg)'],
-        [`<iframe src="https://www.youtube.com/embed/${VIDEO_ID}"></iframe>`, `https://www.youtube.com/watch?v=${VIDEO_ID}`],
-      ] as const) {
-        const { contentMarkdown } = await capture(html, { after: PAYWALL })
-        expect(contentMarkdown).toBe(`### 示範副標題\n\n${expected}\n\n> 這是付費文章，內容只到付費牆為止`)
-      }
-    })
-
-    it('頁面提供的網址不會變成圖片、程式碼或帶追蹤參數', async () => {
-      const { contentMarkdown } = await capture('', { after: PAYWALL, query: '?utm_source=mail&x=![a](https://evil.example/x.png)' })
-      expect(contentMarkdown).toBe('https://letter.example.com/p/demo\n\n> 這是付費文章，頁面沒有提供預覽內容')
-      for (const player of ['javascript:alert(1)', 'x:a)<img src=x>', 'https://letter.example.com/a)![b](c']) {
-        const data = await capture(paragraph, {
-          head: `<meta name="twitter:player" content="${player.replace(/</g, '&lt;')}">`,
-          kind: 'podcast-post',
-        })
-        expect(data.contentMarkdown).toMatch(/\n\n\[收聽音訊\]\(https:\/\/letter\.example\.com\/[^()<\s]+\)$/)
-      }
-    })
-
-    it('付費牆沒有標記時，以登入後閱讀這一篇的連結判斷', async () => {
-      const custom = `<div><h2>Join today</h2><p>$8.33/month</p>
-        <a href="https://substack.com/sign-in?redirect=%2Fp%2Fdemo&for_pub=demo&isSignInAttempt=true&next=%2Fp%2Fdemo">Sign In</a></div>`
-      const { contentMarkdown } = await capture(paragraph, { after: custom })
-      expect(contentMarkdown).toMatch(/\n\n> 這是付費文章，內容只到付費牆為止$/)
-      expect(contentMarkdown).not.toMatch(/month|Sign In/)
-    })
-
-    it('付費牆前只有訂閱元件時不算有預覽，標題旁的危險內容不存', async () => {
-      const widget = '<div data-component-name="SubscribeWidgetToDOM"><p>Subscribe now</p><form><input></form></div>'
-      expect((await capture(widget, { after: PAYWALL })).contentMarkdown).toBe(
-        'https://letter.example.com/p/demo\n\n> 這是付費文章，頁面沒有提供預覽內容',
-      )
-      const { contentMarkdown } = await capture(
-        '<h2><a href="javascript:run()">第一章</a></h2><iframe srcdoc="<p>x</p>"></iframe>',
-        { after: PAYWALL },
-      )
-      expect(contentMarkdown).toBe('### 示範副標題\n\n## 第一章\n\n> 這是付費文章，內容只到付費牆為止')
-    })
-
-    it('沒有副標題、頁面說明是正文開頭時不重複存', async () => {
-      const { contentMarkdown } = await capture('<p>只有一句預覽，後面還有字</p>', { after: PAYWALL, subtitle: '只有一句預覽…' })
-      expect(contentMarkdown).toBe('只有一句預覽，後面還有字\n\n> 這是付費文章，內容只到付費牆為止')
-    })
-
-    it('免費文章有朗讀播放器時不當成 Podcast', async () => {
-      const audio = '<audio data-testid="audio-element"></audio>'
-      expect((await capture(audio + paragraph.repeat(3))).contentMarkdown).not.toContain('收聽音訊')
-    })
-
-    it('預覽只有標題時仍算有預覽，副標題的特殊字元照原文顯示', async () => {
-      const { contentMarkdown } = await capture('<h2>第一章</h2>', {
-        after: PAYWALL,
-        subtitle: '副標題 ![x](https://evil.example/x.png)\n&lt;b&gt;',
-      })
-      expect(contentMarkdown).toMatch(/^### 副標題 !\\\[x\\\]\(.*\n\n## 第一章\n\n> 這是付費文章，內容只到付費牆為止$/)
-    })
-
-    it('沒有預覽時只留連結與說明，標題與作者照常保留', async () => {
-      const data = await capture('', { after: PAYWALL })
-      expect(data).toMatchObject({
+    it('Podcast 存副標題、節目說明與音訊頁面連結，說明很短時不混入留言', async () => {
+      const player = '<meta name="twitter:player" content="https://letter.example.com/embed/podcast/demo?autoplay=1">'
+      expect(await capture('<p>本集說明</p>', { after: comments, head: player })).toMatchObject({
         title: '示範電子報',
         author: '示範作者',
-        contentMarkdown: 'https://letter.example.com/p/demo\n\n> 這是付費文章，頁面沒有提供預覽內容',
+        contentMarkdown:
+          '### 示範副標題\n\n本集說明\n\n[收聽音訊](https://letter.example.com/embed/podcast/demo)',
       })
     })
 
-    it('Podcast 的說明很短時不混入留言，付費時連結與註明都有', async () => {
-      const comments = `<div class="comments">${'<p>讀者的留言，內容比節目說明還要長很多。</p>'.repeat(10)}</div>`
-      const kind = 'podcast-post'
-      const free = await capture('<p>本集說明</p>', { after: comments, kind })
-      expect(free.contentMarkdown).toBe(
-        '### 示範副標題\n\n本集說明\n\n[收聽音訊](https://letter.example.com/p/demo)',
-      )
-      const paid = await capture('<p>本集說明</p>', { after: PAYWALL + comments, kind })
-      expect(paid.contentMarkdown).toBe(`${free.contentMarkdown}\n\n> 這是付費文章，內容只到付費牆為止`)
+    it('沒有節目說明時只留副標題與連結', async () => {
+      expect((await capture('', { after: comments })).contentMarkdown).toBe(`### 示範副標題\n\n${LISTEN}`)
     })
 
-    it('Podcast 補上音訊頁面連結', async () => {
-      const { contentMarkdown } = await capture(paragraph, {
-        head: '<meta name="twitter:player" content="https://letter.example.com/embed/podcast/demo?autoplay=1">',
-        kind: 'podcast-post',
+    it('沒有副標題、頁面說明是節目說明的開頭時不重複存', async () => {
+      const { contentMarkdown } = await capture('<p>本集說明，後面還有字</p>', { subtitle: '本集說明…' })
+      expect(contentMarkdown).toBe(`本集說明，後面還有字\n\n${LISTEN}`)
+    })
+
+    it('隱藏的文字不存，副標題的特殊字元照原文顯示', async () => {
+      const { contentMarkdown } = await capture('<p>本集說明</p><p style="display:none">隱藏的文字</p>', {
+        subtitle: '![x](https://evil.example/x.png)',
       })
-      expect(contentMarkdown).toMatch(/\n\n\[收聽音訊\]\(https:\/\/letter\.example\.com\/embed\/podcast\/demo\)$/)
+      expect(contentMarkdown).toBe(`### !\\[x\\](https://evil.example/x.png)\n\n本集說明\n\n${LISTEN}`)
     })
 
-    it('免費文章不加任何說明', async () => {
-      const { contentMarkdown } = await capture(paragraph)
-      expect(contentMarkdown).not.toMatch(/付費|收聽/)
+    it('頁面提供的音訊網址不會變成圖片、程式碼或帶追蹤參數', async () => {
+      for (const player of ['javascript:alert(1)', 'x:a)<img src=x>', 'https://letter.example.com/a)![b](c']) {
+        const { contentMarkdown } = await capture(paragraph, {
+          head: `<meta name="twitter:player" content="${player.replace(/</g, '&lt;')}">`,
+          query: '?utm_source=mail&x=![a](https://evil.example/x.png)',
+        })
+        expect(contentMarkdown).toMatch(/\n\n\[收聽音訊\]\(https:\/\/letter\.example\.com\/[^()?<\s]+\)$/)
+      }
+    })
+
+    it('有朗讀播放器的一般文章不當成 Podcast', async () => {
+      const audio = '<audio data-testid="audio-element"></audio>'
+      const { contentMarkdown } = await capture(audio + paragraph.repeat(3), { kind: 'newsletter-post' })
+      expect(contentMarkdown).toContain('這是示範電子報的段落')
+      expect(contentMarkdown).not.toContain('收聽音訊')
     })
   })
 

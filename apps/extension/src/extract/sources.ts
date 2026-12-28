@@ -3,7 +3,7 @@ import { articleSource } from './articlePage'
 import { facebookVideoSource } from './facebookVideo'
 import { notionSource } from './notionPage'
 import type { Page, Source } from './source'
-import { substackSource } from './substackPage'
+import { substackPodcastSource } from './substackPage'
 import { UNSUPPORTED_COLLECTION } from './youtubeCollection'
 import { youtubeSource } from './youtubePage'
 
@@ -12,7 +12,7 @@ const SOURCES: Source[] = [
   youtubeSource,
   facebookVideoSource,
   notionSource,
-  substackSource,
+  substackPodcastSource,
   articleSource,
 ]
 

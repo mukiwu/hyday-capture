@@ -1,8 +1,7 @@
 /**
- * Substack 文章與 Podcast，包含自訂網域。
+ * Substack 的 Podcast，包含自訂網域與影片形式。一般文章沿用原本的抽取，不經過這裡。
  *
- * 免費文章沿用一般文章的抽取。付費文章只存付費牆之前看得到的內容並註明，
- * 沒有預覽時改存連結；Podcast 補上音訊頁面連結
+ * 節目說明常常只有幾句，直接抽取整頁會混入讀者留言，所以只取說明，再補上音訊頁面連結
  */
 import { articleSource } from './articlePage'
 import { parseWithDefuddle } from './defuddle'
@@ -10,13 +9,7 @@ import { hardenParagraphs } from './hardenParagraphs'
 import { loadMarkdownConverter } from './markdownConverter'
 import type { Page, Source } from './source'
 
-const BODY = '.available-content .body.markup'
-/** 部分刊物自訂了付費牆的樣式，沒有標記，只有登入或註冊後閱讀這一篇的連結 */
-const PAYWALL = '[data-testid="paywall"], article a[href*="isSignInAttempt=true"]'
-/** 不用播放器判斷：影片形式的 Podcast 沒有音訊播放器，有朗讀功能的一般文章反而有 */
-const PODCAST = '.podcast-post'
-/** 抽取器會移除後面沒有文字的標題，先在結尾放一段文字 */
-const TAIL = 'HYDAYBODYEND'
+const PODCAST_BODY = '.podcast-post .available-content .body.markup'
 
 /** 不帶參數的網址，並編碼會被當成 Markdown 語法的字元；不是網頁位址時回 undefined */
 function plainUrl(href: string): string | undefined {
@@ -44,49 +37,45 @@ function cloneVisible(el: Element): Element {
   return clone
 }
 
-/**
- * 頁面上看得到的正文。放進只有正文的文件再抽取：付費預覽與 Podcast 的說明常常很短，
- * 直接抽取整頁時會混入頁首、頁尾與留言，也可能改用頁面上隱藏的文字
- */
-async function visibleBody({ document, url }: Page, description = ''): Promise<string> {
+/** 節目說明，放進獨立的文件再抽取，抽取器才不會改用頁面上的其他內容 */
+async function showNotes({ document, url }: Page): Promise<{ markdown: string; text: string }> {
   const isolated = document.implementation.createHTMLDocument()
   const article = isolated.createElement('article')
   const restore = hardenParagraphs(document)
   try {
-    const body = document.querySelector(BODY)
+    const body = document.querySelector(PODCAST_BODY)
     if (body) article.append(isolated.importNode(cloneVisible(body), true))
   } finally {
     restore()
   }
-  const tail = isolated.createElement('p')
-  tail.textContent = TAIL
-  article.append(tail)
   isolated.body.append(article)
   const { content } = await parseWithDefuddle(isolated, { url, contentSelector: 'article' })
-  const toMarkdown = await loadMarkdownConverter()
-  const markdown = content?.replace(TAIL, '').trim()
-  const subtitle = isolated.createElement('h3')
-  // 頁面說明就是副標題，各種版面都有；作者沒有寫副標題時是正文的開頭，不重複存
-  const oneLine = (text: string | null) => (text ?? '').replace(/\s+/g, ' ').trim()
-  const text = oneLine(description)
-  if (!oneLine(article.textContent).startsWith(text.replace(/(…|\.\.\.)$/, ''))) subtitle.textContent = text
-  return markdown ? `${toMarkdown(subtitle.outerHTML, url)}\n\n${markdown}`.trim() : ''
+  return { markdown: content?.trim() ?? '', text: oneLine(article.textContent) }
 }
 
-export const substackSource: Source = {
-  matches: ({ document }) => document.querySelector(BODY) !== null,
-  async extract(page) {
-    const paywalled = page.document.querySelector(PAYWALL) !== null
-    const podcast = page.document.querySelector(PODCAST) !== null
-    const article = await articleSource.extract(page)
-    if (!paywalled && !podcast) return article
+function oneLine(text: string | null | undefined): string {
+  return (text ?? '').replace(/\s+/g, ' ').trim()
+}
 
-    const content = await visibleBody(page, article.metadata.description)
-    const blocks = [content || plainUrl(page.url)]
-    if (podcast) blocks.push(`[收聽音訊](${audioUrl(page)})`)
-    if (paywalled) {
-      blocks.push(content ? '> 這是付費文章，內容只到付費牆為止' : '> 這是付費文章，頁面沒有提供預覽內容')
-    }
-    return { ...article, contentMarkdown: blocks.filter(Boolean).join('\n\n') }
+async function heading(text: string, { document, url }: Page): Promise<string> {
+  const h3 = document.createElement('h3')
+  h3.textContent = text
+  return (await loadMarkdownConverter())(h3.outerHTML, url)
+}
+
+export const substackPodcastSource: Source = {
+  matches: ({ document }) => document.querySelector(PODCAST_BODY) !== null,
+  async extract(page) {
+    const { metadata } = await articleSource.extract(page)
+    const notes = await showNotes(page)
+    // 頁面說明就是副標題；作者沒有寫副標題時是節目說明的開頭，不重複存
+    const subtitle = oneLine(metadata.description)
+    const repeated = notes.text.startsWith(subtitle.replace(/(…|\.\.\.)$/, ''))
+    const blocks = [
+      subtitle && !repeated ? await heading(subtitle, page) : '',
+      notes.markdown,
+      `[收聽音訊](${audioUrl(page)})`,
+    ]
+    return { metadata, contentMarkdown: blocks.filter(Boolean).join('\n\n') }
   },
 }
