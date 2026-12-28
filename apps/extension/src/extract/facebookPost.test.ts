@@ -420,13 +420,24 @@ describe('extractFacebookPost', () => {
     expect((await readSelectedPost(...select(messages()[0]!), PAGE))?.url).toBe(PAGE)
   })
 
-  it('分享別人的 Reel 而原作者沒有名稱標記時不存，選取時不記分享者', async () => {
-    const original = '<a href="/other"></a><a href="/other">原作者</a><a href="/reel/777">2 天</a>'
-    const html = post({ author: '分享者', message: '<div dir="auto">原作者寫的內容</div>' })
+  it.each([
+    ['都已載入', POST, '/reel/777'],
+    ['分享者的時間連結尚未載入', '#', '/reel/777'],
+    ['Reel 連結尚未載入', POST, '#'],
+    ['原內容的網址格式不認得', POST, '/share/abc'],
+  ])('分享別人的 Reel 而原作者沒有名稱標記時不存，選取時不記分享者：%s', async (_, time, reel) => {
+    const original = `<a href="/other"></a><a href="/other">原作者</a><a href="${reel}">2 天</a>`
+    const html = post({ author: '分享者', link: time, message: '<div dir="auto">原作者寫的內容</div>' })
     render(`<div role="main">${html.replace('<div data-ad-rendering-role="story_message">', `${original}$&`)}</div>`)
     expect(await extractFacebookPost(document, PAGE)).toBeUndefined()
     expect(await extractFacebookPost(document, POST)).toBeUndefined()
     expect(await readSelectedPost(...select(messages()[0]!), PAGE)).not.toHaveProperty('author')
+  })
+
+  it('時間連結之前標註的朋友與地點不影響貼文', async () => {
+    const html = post({ message: '貼文' }).replace('</h3></div>', '</h3></div>和 <a href="/friend">朋友</a> 在 <a href="/pages/place/1">示範地點</a>')
+    render(`<div role="main">${html}</div>`)
+    expect(await extractFacebookPost(document, PAGE)).toMatchObject({ url: POST, author: '示範作者' })
   })
 
   it('其他網站的照片網址不當成來源', async () => {

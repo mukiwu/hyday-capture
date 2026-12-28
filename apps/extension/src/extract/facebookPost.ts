@@ -120,7 +120,7 @@ function isInComment(el: Element, post: Element): boolean {
 
 /** 分享的原貼文可能和分享者並列，也可能包在內層的 article 裡 */
 function isShare(article: Element): boolean {
-  return nameBlocks(article).length > 1 || messagesIn(article).length > 1 || hasSeveralTargets(article) ||
+  return nameBlocks(article).length > 1 || messagesIn(article).length > 1 || hasUnmarkedOriginal(article) ||
     Array.from(article.querySelectorAll(ARTICLE)).some((inner) => inner.querySelector(AUTHOR) && !isInComment(inner, article))
 }
 
@@ -143,31 +143,34 @@ function targetOf(a: HTMLAnchorElement): string | undefined {
     (PHOTO_PATH.test(new URL(href).pathname) ? withoutTracking(href) : undefined)
 }
 
-/**
- * 名稱之後、內文與原作者之前，指向貼文、影片或照片的連結。
- * 沒有網址的連結可能是追蹤這類操作，也可能是還沒載入的時間連結，兩者無法分辨，所以略過。
- * 內文與原作者都沒有時無法判斷標頭到哪裡結束，不猜測
- */
+/** 名稱之後、內文與原作者之前的連結。內文與原作者都沒有時無法判斷標頭到哪裡結束，不猜測 */
 function headerLinks(article: Element): HTMLAnchorElement[] {
   const own = ownedBy(article)
   const [name, original] = nameBlocks(article)
   const ends = [original, messagesIn(article)[0]].filter((el) => el !== undefined)
   if (!name || ends.length === 0) return []
-  return Array.from(article.querySelectorAll('a')).filter((a) => {
-    if (!own(a) || name.contains(a) || !isAfter(a, name)) return false
-    if (ends.some((end) => end.contains(a) || isAfter(a, end))) return false
-    return targetOf(a) !== undefined
-  })
+  return Array.from(article.querySelectorAll('a')).filter(
+    (a) => own(a) && !name.contains(a) && isAfter(a, name) && !ends.some((end) => end.contains(a) || isAfter(a, end)),
+  )
 }
 
-/** 標頭指向好幾個不同的內容。分享別人的 Reel 時，原作者沒有名稱標記，只看得出多了一個連結（2026-12-28 實測） */
-function hasSeveralTargets(article: Element): boolean {
-  return new Set(headerLinks(article).map(targetOf)).size > 1
+/**
+ * 分享別人的 Reel 時，原作者可能沒有名稱標記，內文卻是他寫的（2026-12-28 實測）。
+ * 自己寫的貼文，時間連結是內文之前的最後一個連結；後面還有其他頁面的連結，就是原作者。
+ * 時間連結可能還沒載入網址，所以沒有網址的連結也算
+ */
+function hasUnmarkedOriginal(article: Element): boolean {
+  const links = headerLinks(article)
+  const time = links.findIndex((a) => !loadedHref(a) || targetOf(a) !== undefined)
+  const author = pathOf(nameBlocks(article)[0]?.querySelector('a'))
+  const targets = new Set(links.map(targetOf).filter((target) => target !== undefined))
+  return targets.size > 1 ||
+    (time >= 0 && links.slice(time + 1).some((a) => pathOf(a) !== '' && targetOf(a) === undefined && pathOf(a) !== author))
 }
 
-/** 貼文自己的時間連結，指向哪一篇只由它決定。無法確定是哪一個時不猜測 */
+/** 貼文自己的時間連結，指向哪一篇只由它決定。沒有網址的連結可能是追蹤這類操作，所以略過 */
 function timeLink(article: Element): HTMLAnchorElement | undefined {
-  return hasSeveralTargets(article) ? undefined : headerLinks(article)[0]
+  return hasUnmarkedOriginal(article) ? undefined : headerLinks(article).find((a) => targetOf(a) !== undefined)
 }
 
 function permalinkOf(article: Element): Permalink | undefined {
