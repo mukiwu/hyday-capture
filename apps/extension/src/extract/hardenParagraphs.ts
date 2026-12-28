@@ -38,8 +38,8 @@ function isInsideBlockSafeAncestor(node: Node): boolean {
 }
 
 /** pre-wrap／pre-line／pre／break-spaces 這幾種，換行才是真的換行 */
-function preservesNewlines(el: Element): boolean {
-  return getComputedStyle(el).whiteSpace.startsWith('pre')
+export function preservesNewlines(el: Element): boolean {
+  return /^(pre|break-spaces)/.test(getComputedStyle(el).whiteSpace)
 }
 
 /** 收集所有文字節點。手寫遞迴而不用 TreeWalker 的 filter 物件，少一層 API 相依 */

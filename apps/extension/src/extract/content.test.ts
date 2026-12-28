@@ -461,6 +461,11 @@ describe('打包後的 content script', () => {
       expect(contentMarkdown).toBe(`本集\n\n說明，後面還有字\n\n${LISTEN}`)
     })
 
+    it('副標題不含 Substack 加上的收聽提示', async () => {
+      const { contentMarkdown } = await capture('<p>本集說明</p>', { subtitle: 'Listen now (73 mins) | 示範副標題' })
+      expect(contentMarkdown).toBe(`### 示範副標題\n\n本集說明\n\n${LISTEN}`)
+    })
+
     it('隱藏的文字不存，副標題的特殊字元照原文顯示', async () => {
       const { contentMarkdown } = await capture('<p>本集說明</p><p style="display:none">隱藏的文字</p>', {
         subtitle: '![x](https://evil.example/x.png)',
@@ -677,6 +682,40 @@ describe('打包後的 content script', () => {
       expect(await select(`<div id="pick"><table><tbody>${hexo}</tbody></table></div>`, all)).toBe(code)
       const data = '<tr><td>1</td><td>甲</td></tr><tr><td>2</td><td>乙</td></tr>'
       expect(await select(`<div id="pick"><table><tbody>${data}</tbody></table></div>`, all)).toContain('| 1 | 甲 |')
+    })
+
+    it('名次與年份這類資料表不當成程式碼', async () => {
+      const cell = 'style="white-space: pre-wrap;"'
+      const rows = `<tr><td ${cell}>1</td><td ${cell}>甲 <a href="/a">連結</a></td></tr><tr><td ${cell}>2</td><td ${cell}>乙</td></tr>`
+      const markdown = await select(`<div id="pick"><table><tbody>${rows}</tbody></table></div>`, all)
+      expect(markdown).toContain('| 1 | 甲 [連結](https://example.com/a) |')
+    })
+
+    it('在編輯區選取時保留換行、不存隱藏的內容，編輯區不變動', async () => {
+      for (const space of ['pre-wrap', 'break-spaces']) {
+        const markdown = await select(
+          `<div id="pick" contenteditable="true" style="white-space: ${space};">第一行\n\n第二行<span style="display: none;">隱藏</span></div>`,
+          (window) => {
+            new window.MutationObserver(() => {
+              throw new Error('編輯區被改動')
+            }).observe(window.document.getElementById('pick')!, {
+              attributes: true,
+              childList: true,
+              characterData: true,
+              subtree: true,
+            })
+            all(window)
+          },
+        )
+        expect(markdown, space).toBe('第一行\n\n第二行')
+      }
+    })
+
+    it('獨立成行的公式存成獨立公式', async () => {
+      const math = '<math display="block"><semantics><mrow><mi>a</mi></mrow><annotation encoding="application/x-tex">a^2</annotation></semantics></math>'
+      expect(await select(`<div id="pick"><p>面積</p><span class="katex-display"><span class="katex"><span class="katex-mathml">${math}</span></span></span></div>`, all)).toMatch(
+        /^面積\s+\$\$\s*a\^2\s*\$\$$/,
+      )
     })
 
     it('圖片網址不會結束圖片語法，沒有網址的影片不留空標籤', async () => {
