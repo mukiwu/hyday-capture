@@ -217,7 +217,8 @@ function tidy(doc: Document, pageUrl: string, preserveNewlines: boolean): void {
   }
   // 公式會原樣寫進筆記，不讓裡面的文字變成標籤
   for (const math of doc.querySelectorAll('math')) {
-    for (const text of textNodes(math)) text.data = safeTex(text.data)
+    // mtext 由轉換器自己跳脫
+    for (const el of math.querySelectorAll('annotation, mi, mn, mo')) el.textContent = safeTex(el.textContent ?? '')
     const alttext = math.getAttribute('alttext')
     if (alttext) math.setAttribute('alttext', safeTex(alttext))
   }
@@ -277,9 +278,9 @@ function tidy(doc: Document, pageUrl: string, preserveNewlines: boolean): void {
   }
 }
 
-/** 公式中的 < 與 $ 會變成標籤或提早結束公式 */
+/** 公式可能提早結束，後面的文字就會當成 Markdown。拆開標籤與連結語法，空白不影響公式的顯示 */
 function safeTex(tex: string): string {
-  return tex.replace(/<(?=[a-z/!])/gi, '\\lt ').replace(/(\\.)|\$/gs, (_, escaped?: string) => escaped ?? '\\$')
+  return tex.replace(/<(?=[a-z/!?])/gi, '\\lt ').replace(/\](?=[([:])/g, '] ')
 }
 
 function textNodes(root: Element): Text[] {
