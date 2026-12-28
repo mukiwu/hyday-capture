@@ -52,6 +52,21 @@ describe('requestExtraction', () => {
     expect(sendMessage).toHaveBeenCalledWith(42, { type: 'HYDAY_EXTRACT' })
   })
 
+  it('擷取途中換頁時不改抓新頁面', async () => {
+    const executeScript = vi.fn()
+    ;(globalThis as { chrome?: unknown }).chrome = {
+      tabs: {
+        sendMessage: async () => {
+          throw new Error('A listener indicated an asynchronous response, but the message channel closed')
+        },
+        get: async () => ({ url: 'https://example.com/' }),
+      },
+      scripting: { executeScript },
+    }
+    await expect(requestExtraction(42)).rejects.toMatchObject({ code: 'PAGE_DISCONNECTED' })
+    expect(executeScript).not.toHaveBeenCalled()
+  })
+
   it('載入擷取程式期間按停止，載入後不再讀取頁面', async () => {
     let loaded = () => {}
     const sendMessage = vi.fn(async () => {

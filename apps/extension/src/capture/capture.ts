@@ -153,6 +153,10 @@ async function resolveVaultDirWithoutPrompt(): Promise<FileSystemDirectoryHandle
   return dir
 }
 
+/** 兩次檢查之間文字沒有增加，視為顯示完成 */
+const CONTENT_CHECK_INTERVAL_MS = 500
+const CONTENT_SETTLE_LIMIT_MS = 5_000
+
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
@@ -185,6 +189,23 @@ function waitForTabComplete(tabId: number, timeoutMs = 15000): Promise<void> {
       }
     })
   })
+}
+
+/**
+ * 許多網頁載入完成後才以程式顯示正文或轉址，等文字不再增加才擷取。
+ * 讀不到頁面時不處理，由擷取時說明原因
+ */
+async function waitForContent(tabId: number): Promise<void> {
+  const deadline = Date.now() + CONTENT_SETTLE_LIMIT_MS
+  let previous = 0
+  while (Date.now() < deadline) {
+    const length = await chrome.scripting
+      .executeScript({ target: { tabId }, func: () => document.body?.innerText.trim().length ?? 0 })
+      .then(([frame]) => frame?.result ?? 0, () => undefined)
+    if (length === undefined || (length > 0 && length === previous)) return
+    previous = length
+    await delay(CONTENT_CHECK_INTERVAL_MS)
+  }
 }
 
 /** 分頁載入後可能還會轉址，失敗時重試幾次 */
@@ -222,6 +243,7 @@ async function extractFromLink(linkUrl: string): Promise<ExtractedContent> {
   }
   try {
     await waitForTabComplete(tabId)
+    await waitForContent(tabId)
     return await requestExtractionWithRetry(tabId)
   } finally {
     await chrome.tabs.remove(tabId).catch(() => undefined)

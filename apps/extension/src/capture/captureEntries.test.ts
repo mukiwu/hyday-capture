@@ -1,3 +1,5 @@
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { Window } from 'happy-dom'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { extractFromPage, packageExtension, removePackage, type Packaged } from '../extract/packagedContentScript'
@@ -13,8 +15,10 @@ import { CAPTURE_PAGE_COMMAND, MENU_IDS } from './plan'
 vi.mock('../storage/dirHandle', () => ({ getVaultDirHandle: vi.fn() }))
 
 let packaged: Packaged
+let manifest: { permissions: string[] }
 beforeAll(async () => {
   packaged = await packageExtension()
+  manifest = JSON.parse(await readFile(join(packaged.dir, 'manifest.json'), 'utf8'))
 }, 60_000)
 afterAll(() => removePackage(packaged))
 
@@ -92,8 +96,10 @@ function installChrome(activeUrl: string): void {
         onChanged: event(),
       },
     },
-    scripting: {
-      executeScript: async ({ target, files }: { target: { tabId: number }; files: string[] }) => {
+    // 依打包後的權限提供，少了權限時和真實瀏覽器一樣無法載入
+    scripting: manifest.permissions.includes('scripting') && {
+      executeScript: async ({ target, files, func }: { target: { tabId: number }; files?: string[]; func?: () => number }) => {
+        if (func) return [{ result: html.length }]
         expect(files).toEqual([CONTENT_SCRIPT_FILE])
         if (restricted) throw new Error(restricted)
         injected.add(target.tabId)
@@ -246,6 +252,7 @@ it.each(Object.entries(entries))('從%s擷取沒有存取權的頁面時，說�
 
 it.each([
   ['The extensions gallery cannot be scripted.', NOT_ALLOWED],
+  ['Cannot access contents of the page.', NOT_ALLOWED],
   ['Frame with ID 0 is showing error page', '頁面沒有成功載入，請確認網址與網路連線後再擷取'],
   ['The tab was closed.', '擷取途中頁面已變更，請等頁面載入完成後再擷取'],
 ])('無法載入擷取程式時依原因說明：%s', async (error, message) => {
@@ -253,6 +260,16 @@ it.each([
   vi.spyOn(console, 'warn').mockImplementation(() => {})
   expect(await entries['快捷鍵']!('https://example.com/post')).toBe(message)
   expect(files.size).toBe(0)
+})
+
+it('右鍵擷取的連結載入後才顯示正文時，等正文出現再擷取', async () => {
+  html = '<html><body></body></html>'
+  const readable = articleHtml
+  const result = entries['右鍵擷取連結']!('https://example.com/post')
+  await vi.waitFor(() => expect(openedTabs).toHaveLength(1))
+  setTimeout(() => (html = readable), 200)
+  expect(await result).toBeUndefined()
+  expect([...files.values()].join()).toContain('中段文字')
 })
 
 it('右鍵擷取信箱這類不是網頁的連結時，立即說明不支援', async () => {
