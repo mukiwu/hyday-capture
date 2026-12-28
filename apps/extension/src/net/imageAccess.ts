@@ -11,7 +11,7 @@ const LOCAL_HOSTS = [
   '(?:0|10|127)(?:\\.\\d+){3}|192\\.168(?:\\.\\d+){2}|172\\.(?:1[6-9]|2\\d|3[01])(?:\\.\\d+){2}|169\\.254(?:\\.\\d+){2}',
   '100\\.(?:6[4-9]|[7-9]\\d|1[01]\\d|12[0-7])(?:\\.\\d+){2}',
   // 沒有點的名稱只有區域網路認得
-  '[^.:/@\\[\\]]+|(?:[^/@]+\\.)?(?:localhost|local|internal|lan|home\\.arpa)',
+  '[^.:/@\\[\\]]+|(?:[^/@]+\\.)?(?:localhost|localdomain|local|internal|intranet|lan|corp|home|home\\.arpa)',
   // 公開的 IPv6 都是 2 或 3 開頭的四位數
   '\\[(?:[^23\\]][^\\]]*|[23][0-9a-f]{0,2}:[^\\]]*)\\]',
 ]
@@ -41,6 +41,8 @@ function siteOf({ hostname }: URL): string {
 /** 圖片和擷取的網頁是同一個網站時，回傳可以帶登入狀態的網域，否則回空陣列 */
 export function loginDomains(image: URL, page: URL | undefined): string[] {
   if (!page) return []
+  // 加密的網頁裡沒有加密的圖片，登入狀態會以明文送出
+  if (page.protocol === 'https:' && image.protocol === 'http:') return []
   const site = siteOf(page)
   const hosts = IMAGE_HOSTS[site] ?? []
   return siteOf(image) === site || hosts.includes(image.hostname) ? [site, ...hosts] : []

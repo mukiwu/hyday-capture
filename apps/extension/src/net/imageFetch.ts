@@ -34,8 +34,8 @@ export type ImageBytes = {
 /** 落檔流程只認這個形狀，兩個環境各自注入自己那條路 */
 export type ImageFetcher = (url: string, sourceUrl?: string) => Promise<ImageBytes>
 
-/** 單張圖的等待上限，圖片逐張下載，一張沒有回應時不能擋住後面的圖 */
-const DOWNLOAD_TIMEOUT_MS = 30_000
+/** 單張圖的等待上限。Chrome 約 30 秒沒有動靜就會中止 service worker，要在那之前放棄 */
+const DOWNLOAD_TIMEOUT_MS = 20_000
 
 function webUrl(url: string | undefined): URL | undefined {
   try {

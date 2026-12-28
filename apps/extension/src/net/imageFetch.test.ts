@@ -152,6 +152,49 @@ describe('圖片要登入才給的情境', () => {
     expect(await handleFetchImageMessage('http://192.168.1.5/a.png', 'http://192.168.1.5/wiki')).toMatchObject({ ok: true })
   })
 
+  /** 規則由瀏覽器執行，這裡檢查送出的內容：哪些網址會被擋、放行或移除 cookie */
+  it('下載規則只套用在自己的請求，擋下本機位址，轉址到其他網站時移除 cookie，結束後清掉', async () => {
+    stubChrome()
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(new Uint8Array([1]), { headers: { 'content-type': 'image/png' } })))
+    const page = 'http://192.168.1.5/wiki'
+    await handleFetchImageMessage('http://192.168.1.5/a.png', page)
+
+    const [[added], [removed]] = vi.mocked(chrome.declarativeNetRequest.updateSessionRules).mock.calls as unknown as [
+      [chrome.declarativeNetRequest.UpdateRuleOptions],
+      [chrome.declarativeNetRequest.UpdateRuleOptions],
+    ]
+    const rules = added.addRules!
+    for (const { condition } of rules) {
+      expect(condition).toMatchObject({ initiatorDomains: ['hyday-capture-test'], tabIds: [-1], resourceTypes: ['xmlhttprequest'] })
+    }
+    const winner = (url: string) =>
+      rules
+        .filter(({ action, condition }) => action.type !== 'modifyHeaders' && new RegExp(condition.regexFilter!).test(url))
+        .sort((a, b) => b.priority! - a.priority!)[0]?.action.type
+    expect(winner('http://127.0.0.1/a.png')).toBe('block')
+    expect(winner('http://192.168.1.6/a.png')).toBe('block')
+    expect(winner('http://192.168.1.5/b.png')).toBe('allow')
+    expect(winner('https://example.com/a.png')).toBeUndefined()
+
+    const cookie = rules.find(({ action }) => action.requestHeaders?.some(({ header }) => header === 'Cookie'))
+    expect(cookie?.condition.excludedRequestDomains).toEqual(['192.168.1.5'])
+    expect(removed.removeRuleIds).toEqual(expect.arrayContaining(rules.map(({ id }) => id)))
+  })
+
+  it('同時要求兩張圖時逐張下載', async () => {
+    stubChrome()
+    let active = 0
+    let most = 0
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      most = Math.max(most, ++active)
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      active--
+      return new Response(new Uint8Array([1]), { headers: { 'content-type': 'image/png' } })
+    }))
+    await Promise.all(['a', 'b'].map((name) => handleFetchImageMessage(`https://example.com/${name}.png`, 'https://example.com/')))
+    expect(most).toBe(1)
+  })
+
   it('回傳的是網頁時不當成圖片', async () => {
     stubChrome()
     vi.stubGlobal('fetch', vi.fn(async () => new Response('<p>登入</p>', { headers: { 'content-type': 'text/html; charset=utf-8' } })))

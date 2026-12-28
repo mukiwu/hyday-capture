@@ -7,7 +7,7 @@ describe('isLocalUrl', () => {
     'http://172.16.0.1/', 'http://172.31.255.1/', 'http://192.168.1.1/', 'http://169.254.169.254/', 'http://100.64.0.1/',
     'http://100.127.0.1/', 'http://localhost:3000/', 'http://localhost./', 'http://app.localhost/', 'http://nas.local/', 'http://nas/',
     'http://user:pw@192.168.1.1/', 'http://[::1]/', 'http://[::]/', 'http://[fe80::1]/', 'http://[fd00::1]/', 'http://[::ffff:127.0.0.1]/',
-    'http://[2::1]/',
+    'http://[2::1]/', 'http://localhost.localdomain/', 'http://wiki.corp/',
   ])('%s 是本機或區域網路', (url) => expect(isLocalUrl(new URL(url))).toBe(true))
 
   it.each([
@@ -36,5 +36,6 @@ describe('loginDomains', () => {
     ['https://file.notion.so/a.png', 'https://evil.test/'],
     ['https://file.notion.so.evil.test/a.png', 'https://app.notion.com/'],
     ['http://192.168.1.6/a.png', 'http://192.168.1.5/wiki'],
+    ['http://img.example.com/a.png', 'https://example.com/'],
   ])('%s 與 %s 不是同一個網站', (image, page) => expect(allowed(image, page)).toBe(false))
 })
