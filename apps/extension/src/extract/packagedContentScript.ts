@@ -20,6 +20,7 @@ const PAGE_GLOBALS = [
   'getComputedStyle',
   'DOMParser',
   'Node',
+  'NodeFilter',
   'Element',
   'HTMLElement',
   'MutationObserver',

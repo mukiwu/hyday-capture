@@ -21,8 +21,11 @@ import { BACKGROUND_STATUS_KEY, type BackgroundCaptureStatus } from '../capture/
 import {
   FETCH_IMAGE_MESSAGE,
   handleFetchImageMessage,
+  clearDownloadRules,
   type FetchImageRequest,
 } from '../net/imageFetch'
+
+void clearDownloadRules()
 
 chrome.runtime.onInstalled.addListener((details) => {
   if (details.reason === 'install') {
@@ -96,6 +99,7 @@ async function runCapture(plan: CapturePlan, tabId: number | undefined): Promise
       filename: result.filename,
       collided: result.collided,
       skippedImages: result.images.skipped,
+      notice: result.notice,
     })
     if (result.images.skipped > 0) {
       console.warn(`[hyday-capture] ${result.images.skipped} 張圖片未能保存，已保留原網址`)

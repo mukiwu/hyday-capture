@@ -42,6 +42,11 @@ let injections: number
 /** 右鍵擷取連結時，分頁載入後轉到的網址 */
 let redirect: string | undefined
 let files: Map<string, string>
+const FACEBOOK_PAGE = 'https://www.facebook.com/demo.page'
+const facebookHtml = `<html><body><div role="main"><div role="article"><div data-ad-rendering-role="profile_name"><h3><a href="/demo.page">示範作者</a></h3></div>
+  <a href="/demo.page/posts/pfbidDemo">1 小時</a>
+  <div data-ad-rendering-role="story_message"><div dir="auto">示範貼文</div></div></div></div></body></html>`
+
 let fetched: string[]
 let openedTabs: string[]
 let popupWindow: Window | undefined
@@ -133,7 +138,12 @@ function installChrome(activeUrl: string): void {
             fetched.push(url)
             return new Response('{}', { status: 500 })
           },
-          prepare: (window) => window.getSelection()!.selectAllChildren(window.document.getElementById('text')!),
+          prepare: (window) => {
+            const text = window.document.getElementById('text')
+            if (text) window.getSelection()!.selectAllChildren(text)
+            // happy-dom 不排版，讓貼文涵蓋整個畫面
+            window.Element.prototype.getBoundingClientRect = () => ({ top: 0, bottom: 768, width: 500 }) as never
+          },
         })
       },
     },
@@ -289,4 +299,21 @@ it('同一個分頁再次擷取時不重複載入擷取程式', async () => {
 it('右鍵擷取播放清單連結時不另開分頁', async () => {
   await entries['右鍵擷取連結']!(PLAYLIST)
   expect(openedTabs).toEqual([])
+})
+
+describe('Facebook 粉絲專頁的擷取結果顯示存入哪位作者的貼文', () => {
+  const notice = '已存入畫面中央的貼文，作者：示範作者'
+  beforeEach(() => {
+    html = facebookHtml
+  })
+
+  it('從工具列圖示擷取', async () => {
+    installChrome(FACEBOOK_PAGE)
+    expect((await popupResult()).textContent).toContain(notice)
+  })
+
+  it('從快捷鍵擷取，由隨後開啟的 popup 顯示', async () => {
+    expect(await entries['快捷鍵']!(FACEBOOK_PAGE)).toBeUndefined()
+    expect((await popupResult()).textContent).toContain(notice)
+  })
 })

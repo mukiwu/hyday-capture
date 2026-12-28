@@ -12,7 +12,9 @@
  */
 
 import { isEditable } from './editable'
-import { clean, type Source } from './source'
+import { tidyControls } from './facebookLinks'
+import type { ExtractedPageMetadata } from './selection'
+import { clean, type Page, type Selected, type Source } from './source'
 
 const FACEBOOK_HOST = /(^|\.)facebook\.com$/i
 const TITLE_MAX = 60
@@ -275,25 +277,52 @@ export async function extractFacebookVideo(document: Document, videoId: string):
   return { ...video, ...(await fromCard(document)) }
 }
 
+function targetOf({ url }: Page): { id: string; url: string } {
+  const target = parseFacebookVideoUrl(url)
+  if (!target) throw new Error('不是 Facebook 單支影片的網址')
+  return target
+}
+
+function videoMetadata(pageUrl: string, targetUrl: string, video: FacebookVideo): ExtractedPageMetadata {
+  return {
+    url: targetUrl,
+    domain: new URL(pageUrl).hostname,
+    title: facebookVideoTitle(video.caption, video.author),
+    author: clean(video.author),
+    published: clean(video.published),
+  }
+}
+
+/** 表情符號（含 1️⃣ 這類數字）在頁面上是圖片，選取的文字裡沒有，所以只比對文字與數字 */
+const lettersOf = (text: string | undefined) =>
+  (text ?? '').replace(/\d\uFE0F?\u20E3/g, '').replace(/[^\p{L}\p{N}]/gu, '')
+
+/** 影片頁也有其他人的留言，選取的文字確定來自影片說明時才算作者寫的 */
+function isFromCaption({ range, text }: Selected, caption: string | undefined): boolean {
+  const node = range?.commonAncestorContainer
+  const el = node?.nodeType === 1 ? (node as Element) : node?.parentElement
+  const letters = lettersOf(text)
+  return letters !== '' && !el?.closest('[role="article"]') && lettersOf(caption).includes(letters)
+}
+
 /** Reel 牆與 watch 頁都不是文章，原生抽取只會撈到按讚數與播放控制項 */
 export const facebookVideoSource: Source = {
   matches: ({ url }) => parseFacebookVideoUrl(url) !== undefined,
   async extract(page) {
-    const target = parseFacebookVideoUrl(page.url)
-    if (!target) throw new Error('不是 Facebook 單支影片的網址')
+    const target = targetOf(page)
     const [video, embedBlocked] = await Promise.all([
       extractFacebookVideo(page.document, target.id),
       isEmbedBlocked(target.url),
     ])
     return {
       contentMarkdown: facebookVideoMarkdown(target.url, video.caption, { embedBlocked }),
-      metadata: {
-        url: target.url,
-        domain: new URL(page.url).hostname,
-        title: facebookVideoTitle(video.caption, video.author),
-        author: clean(video.author),
-        published: clean(video.published),
-      },
+      metadata: videoMetadata(page.url, target.url, video),
     }
   },
+  async selectionMetadata(page, selected) {
+    const target = targetOf(page)
+    const video = await extractFacebookVideo(page.document, target.id)
+    return videoMetadata(page.url, target.url, isFromCaption(selected, video.caption) ? video : { caption: selected.text })
+  },
+  tidySelection: tidyControls,
 }
