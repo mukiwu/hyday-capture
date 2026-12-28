@@ -34,7 +34,15 @@ const ALLOWED_EXTENSIONS = new Set(Object.values(CONTENT_TYPE_EXTENSION))
  * 早先寫成 [^)\s>]+ 會在第一個右括號截斷，抓到半截網址、下載必定失敗，圖片就留在遠端。
  */
 const IMAGE_RE =
-  /!\[[^\]]*\]\(\s*<?((?:[^()\s>]|\([^()\s]*\))+)>?(\s+"[^"]*")?\s*\)/g
+  /!\[(?:\\.|[^\]\\])*\]\(\s*<?((?:\\[^\s]|[^()\s>\\]|\([^()\s]*\))+)>?(\s+"[^"]*")?\s*\)/g
+
+/** 圖片說明那一段，說明裡可以有跳脫的中括號 */
+const IMAGE_ALT = /^!\[(?:\\.|[^\]\\])*\]/
+
+/** 抽取器會把網址裡的括號寫成 \( 與 \)，還原後才是可以下載的網址 */
+function unescapeUrl(url: string): string {
+  return url.replace(/\\([()])/g, '$1')
+}
 // 除了檔案系統的非法字元，括號也換掉：檔名唯一的用途是被 ![]() 引用，路徑裡的 )
 // 很多 Markdown 解析器會當成連結結尾，後面的字元變成普通文字、圖就壞了（2026-09-06）
 const UNSAFE_FILENAME_CHARS = /[\\/:*?"<>|()]/g
@@ -52,7 +60,7 @@ export function findRemoteImageUrls(markdown: string): string[] {
   const seen = new Set<string>()
   scanOutsideFences(markdown, (chunk) => {
     for (const match of chunk.matchAll(IMAGE_RE)) {
-      const url = match[1]
+      const url = match[1] && unescapeUrl(match[1])
       if (url && /^https?:\/\//i.test(url)) seen.add(url)
     }
   })
@@ -121,7 +129,8 @@ export function assetFileName(url: string, contentType?: string): string | null 
 
 // 內容只有圖片（可含空白）的連結。社群平台把每張圖包一層照片檢視頁的連結，
 // 網址常含中括號（FB 的 __cft__ 追蹤參數），所以外層只以括號界定、不管中括號
-const LINKED_IMAGES_RE = /\[((?:\s*!\[[^\]]*\]\([^)]*\)\s*)+)\]\([^)]*\)/g
+const LINKED_IMAGES_RE =
+  /\[(\s*(?:!\[(?:\\.|[^\]\\])*\]\((?:\\.|[^)\\])*\)\s*)+)\]\((?:\\.|[^)\\])*\)/g
 
 /**
  * 拆掉「只包著圖片」的外層連結。
@@ -141,9 +150,9 @@ export function unwrapLinkedImages(markdown: string): string {
 export function rewriteImageUrls(markdown: string, mapping: Record<string, string>): string {
   return mapOutsideFences(markdown, (chunk) =>
     chunk.replace(IMAGE_RE, (whole, url: string, title: string | undefined) => {
-      const name = mapping[url]
+      const name = mapping[unescapeUrl(url)]
       if (!name) return whole
-      const alt = whole.slice(0, whole.indexOf('](') + 1)
+      const alt = IMAGE_ALT.exec(whole)?.[0] ?? '![]'
       // Hyday 的資產協定以 vault-root 的 assets/ 為基準；原料檔雖然位於 clippings/，
       // 這裡仍要輸出 vault-root 路徑，讓編輯器能把它轉成 hyday-asset://。
       return `${alt}(${ASSETS_DIR}/${name}${title ?? ''})`

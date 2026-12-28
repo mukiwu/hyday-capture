@@ -161,6 +161,15 @@ describe('assetFileName', () => {
 describe('unwrapLinkedImages', () => {
   // 2026-07-26 踩過：FB／X 的圖片外面包一層照片檢視頁的連結，Hyday 讀進去會變成
   // p > a > img，而 img 在 Plate 是 block 元素、塞在 inline 連結裡渲染不出來，畫面空白
+  it('圖片說明含中括號時也拆開', () => {
+    expect(unwrapLinkedImages('[![圖 \\[1\\]](a.jpg)](https://example.com/full.jpg)')).toBe('![圖 \\[1\\]](a.jpg)')
+  })
+
+  it('連結裡有很多圖片與文字時原樣保留，不會卡住', () => {
+    const md = `[${'![](a.jpg) '.repeat(200)}說明](https://example.com/)`
+    expect(unwrapLinkedImages(md)).toBe(md)
+  })
+
   it('圖片外層只有連結時把連結拆掉', () => {
     const md = '[![圖片](https://cdn.e.com/a.jpg)](https://www.facebook.com/photo/?fbid=123)'
     expect(unwrapLinkedImages(md)).toBe('![圖片](https://cdn.e.com/a.jpg)')
@@ -196,6 +205,12 @@ describe('unwrapLinkedImages', () => {
 })
 
 describe('rewriteImageUrls', () => {
+  it('圖片說明含 ]( 時保留完整說明', () => {
+    expect(rewriteImageUrls('![圖 \\[1\\](2)](https://e.com/a.png)', { 'https://e.com/a.png': 'a.png' })).toBe(
+      '![圖 \\[1\\](2)](assets/a.png)',
+    )
+  })
+
   it('把遠端網址換成 Hyday vault 資產路徑', () => {
     const md = '![圖片](https://e.com/1.png)'
     const out = rewriteImageUrls(md, { 'https://e.com/1.png': 'photo-1234abcd.png' })
@@ -227,5 +242,33 @@ describe('rewriteImageUrls', () => {
       'https://e.com/1.png': 'x-abcd1234.png',
     })
     expect(out).toBe('![a](assets/x-abcd1234.png "標題")')
+  })
+})
+
+describe('抽取器跳脫過的圖片網址', () => {
+  const markdown = '![圖](https://example.com/a\\(ch1,3\\).jpg) 與 ![](https://example.com/b\\).jpg)'
+
+  it('還原成可以下載的原網址', () => {
+    expect(findRemoteImageUrls(markdown)).toEqual([
+      'https://example.com/a(ch1,3).jpg',
+      'https://example.com/b).jpg',
+    ])
+  })
+
+  it('下載後改寫成本機路徑', () => {
+    expect(rewriteImageUrls(markdown, { 'https://example.com/a(ch1,3).jpg': 'a.jpg' })).toBe(
+      '![圖](assets/a.jpg) 與 ![](https://example.com/b\\).jpg)',
+    )
+  })
+
+  it('四個反引號的圍籬裡有三個反引號時，仍視為同一段程式碼', () => {
+    const fenced = '````md\n```js\n![](https://example.com/a.jpg)\n```\n![](https://example.com/b.jpg)\n````'
+    expect(findRemoteImageUrls(`${fenced}\n\n![](https://example.com/c.jpg)`)).toEqual(['https://example.com/c.jpg'])
+  })
+
+  it('外層連結仍拆得掉', () => {
+    expect(unwrapLinkedImages('[![](https://example.com/a\\(1\\).jpg)](https://example.com/p\\(2\\))')).toBe(
+      '![](https://example.com/a\\(1\\).jpg)',
+    )
   })
 })

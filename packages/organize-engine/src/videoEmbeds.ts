@@ -8,13 +8,17 @@ const MP4_PATHNAME = /\.mp4$/i
  */
 const INLINE_CODE_OR_IMAGE = /(`+)(?!`)[^\n]*?[^`\n]\1(?!`)|!\[[^\]]*\]\(\s*<?([^\s()<>]+)>?(?:\s+"[^"]*")?\s*\)/g
 
+const NAMED_ENTITIES: Record<string, string> = { amp: '&', quot: '"', apos: "'", lt: '<', gt: '>' }
+
 function decodeHtmlAttribute(value: string): string {
-  return value
-    .replace(/&amp;/gi, '&')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;|&apos;/gi, "'")
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
+  return value.replace(
+    /&(?:#(\d+)|#x([0-9a-f]+)|(amp|quot|apos|lt|gt));/gi,
+    (entity, decimal?: string, hex?: string, name?: string) => {
+      if (name) return NAMED_ENTITIES[name.toLowerCase()] ?? entity
+      const code = decimal ? Number(decimal) : parseInt(hex ?? '', 16)
+      return code <= 0x10ffff ? String.fromCodePoint(code) : entity
+    },
+  )
 }
 
 function attributeValue(attributes: string, name: string): string | undefined {

@@ -98,6 +98,49 @@ describe('打包後的 content script', () => {
     expect(response).toMatchObject({ ok: true, data: { contentMarkdown: '示範貼文內容' } })
   })
 
+  describe('X 貼文', () => {
+    const tweet = (author: string, id: string, text: string) =>
+      `<div data-testid="cellInnerDiv"><article data-testid="tweet"><div data-testid="User-Name"><a href="/${author}">${author}</a><a href="/${author}">@${author}</a>
+        <a href="/${author}/status/${id}"><time datetime="2026-12-28T00:00:00.000Z">12月28日</time></a></div><div data-testid="tweetText"><span>${text}</span></div></article></div>`
+    const capture = async (path: string, ...tweets: string[]) => {
+      const response = await extractFromPage(packaged, {
+        url: `https://x.com/${path}`,
+        html: `<html><head><title>X</title></head><body><main><section>${tweets.join('')}</section></main></body></html>`,
+        fetch: async () => new Response('{}', { status: 500 }),
+      })
+      if (!response.ok) throw new Error(response.error)
+      return response.data
+    }
+
+    it('保留原作者接續的串文，不存別人的留言', async () => {
+      const thread = [tweet('demo', '1', '第一則'), tweet('demo', '2', '接續的第二則'), tweet('visitor', '3', '訪客的留言')]
+      for (const path of ['demo/status/1', 'Demo/status/1?s=20', 'demo/status/2']) {
+        const { contentMarkdown, author } = await capture(path, ...thread)
+        expect(contentMarkdown, path).toMatch(/第一則[\s\S]*接續的第二則/)
+        expect(contentMarkdown, path).not.toContain('訪客')
+        expect(author, path).toContain('demo')
+      }
+    })
+
+    it.each([
+      ['引用了', '<div data-slot="embedded-tweet-frame"><a href="/visitor">visitor</a><a href="/visitor/status/9">舊貼文</a><div dir="auto" lang="zh">被引用的內容</div></div>'],
+      ['內文連到', '<div dir="auto" lang="zh"><a href="https://x.com/visitor/status/9">舊貼文</a></div>'],
+    ])('改版後的頁面：上一則%s回覆者的其他貼文時，仍不漏掉正在看的回覆', async (_name, link) => {
+      const item = (author: string, id: string, text: string, rest = '') =>
+        `<li><article><a href="/${author}">${author}</a><a href="/${author}/status/${id}">1 小時</a><div dir="auto" lang="zh">${text}</div>${rest}</article></li>`
+      const { contentMarkdown } = await capture(
+        'visitor/status/3',
+        `<ul>${item('demo', '1', '原貼文', link)}${item('visitor', '3', '正在看的回覆')}</ul>`,
+      )
+      expect(contentMarkdown).toContain('正在看的回覆')
+    })
+
+    it('正在看的是一則回覆時，不漏掉那一則', async () => {
+      const { contentMarkdown } = await capture('visitor/status/3', tweet('demo', '1', '原貼文'), tweet('visitor', '3', '正在看的回覆'))
+      expect(contentMarkdown).toContain('正在看的回覆')
+    })
+  })
+
   it('YouTube 影片沒有字幕時，不把頁面上的其他內容當成逐字稿', async () => {
     const response = await extractFromPage(packaged, {
       url: `https://www.youtube.com/watch?v=${VIDEO_ID}`,
@@ -291,6 +334,24 @@ describe('打包後的 content script', () => {
         },
       })
       expect(response.ok).toBe(true)
+      expect(changes).toEqual([])
+    })
+
+    it('已發佈的 Medium 文章由專用擷取器處理，頁面上的文字不消失', async () => {
+      const changes: string[] = []
+      const response = await extractFromPage(packaged, {
+        url: 'https://medium.com/@demo/post-1',
+        html: `<html><head><title>網頁標題 | Medium</title><meta property="og:site_name" content="Medium"></head><body>
+          <article><h1 data-testid="storyTitle">文章標題</h1><a data-testid="authorName">示範作者</a><p>Listen</p>${paragraph}</article></body></html>`,
+        fetch: async () => new Response(''),
+        prepare: (window) =>
+          new window.MutationObserver((records) => changes.push(...records.map(({ type }) => type))).observe(
+            window.document.body,
+            { subtree: true, childList: true, attributes: true, characterData: true },
+          ),
+      })
+      expect(response).toMatchObject({ ok: true, data: { title: '文章標題', author: '示範作者' } })
+      expect(JSON.stringify(response)).not.toContain('Listen')
       expect(changes).toEqual([])
     })
 
