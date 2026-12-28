@@ -10,10 +10,11 @@
  *
  * 不維護站台名單：靠 computed style 判斷哪裡的換行是真的換行，這是瀏覽器自己的判斷。
  *
- * 會動到 live DOM，但轉換在視覺上是等價的（pre-wrap 裡的換行跟 `<br>` 畫出來一樣），
+ * 會動到 live DOM（可以編輯的內容除外，見 editable），但轉換在視覺上是等價的（pre-wrap 裡的換行跟 `<br>` 畫出來一樣），
  * 而且回傳的 undo 會把每一處改動還原，抽取完就恢復原狀。
  */
 import { PARAGRAPH_BREAK_TOKEN } from '@hyday-capture/organize-engine'
+import { isEditable } from './editable'
 
 /**
  * 這些容器裡的換行不能變成段落邊界，會把 markdown 的區塊結構打斷
@@ -59,7 +60,7 @@ function markPreWrapNewlines(doc: Document, undos: (() => void)[]): void {
     if (!text.includes('\n') || !/\S/.test(text)) return false
     if (isInsideBlockSafeAncestor(node)) return false
     const parent = node.parentElement
-    return parent !== null && preservesNewlines(parent)
+    return parent !== null && preservesNewlines(parent) && !isEditable(parent)
   })
 
   for (const node of targets) {
@@ -76,7 +77,7 @@ function markBrRuns(doc: Document, undos: (() => void)[]): void {
   const consumed = new Set<Element>()
 
   for (const br of brs) {
-    if (consumed.has(br) || isInsideBlockSafeAncestor(br)) continue
+    if (consumed.has(br) || isInsideBlockSafeAncestor(br) || isEditable(br)) continue
 
     // 收下這顆與它後面連續的 br（中間只有空白文字節點也算連續）。
     // nodeType 用數值不用 Node.TEXT_NODE 這種全域常數，少一層環境相依
