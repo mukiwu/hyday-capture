@@ -115,6 +115,27 @@ describe('extractFacebookPost', () => {
     expect((await extractFacebookPost(document, POST))?.contentMarkdown).toBe('目標貼文')
   })
 
+  it('時間連結尚未載入網址的貼文，不誤認成目前網址的貼文', async () => {
+    const pending = post({ author: '其他作者', message: '其他貼文' }).replace(`${POST}?__cft__=track`, '#')
+    render(`<div role="main">${pending}${post({ message: '目標貼文' })}</div>`)
+    expect((await extractFacebookPost(document, POST))?.contentMarkdown).toBe('目標貼文')
+    render(`<div role="main">${pending}</div>`)
+    expect(await extractFacebookPost(document, POST)).toBeUndefined()
+  })
+
+  it('沒有時間連結的貼文，不用分享卡片的網址認定身分', async () => {
+    const shared = post({ author: '其他作者', message: '其他貼文', rest: `<a href="${POST}">分享卡片</a>` })
+    render(`<div role="main">${shared.replace(`${POST}?__cft__=track`, '/demo.page')}</div>`)
+    expect(await extractFacebookPost(document, POST)).toBeUndefined()
+  })
+
+  it('內文引用某則留言的貼文仍是貼文', async () => {
+    render(`<div role="main">${post({
+      message: `<div dir="auto">請看 <a href="${PAGE}/posts/pfbidX?comment_id=5">這則留言</a></div>`,
+    })}</div>`)
+    expect((await extractFacebookPost(document, PAGE))?.contentMarkdown).toBe('請看 這則留言')
+  })
+
   it('單篇網址對應的貼文優先於畫面上的其他貼文', async () => {
     render(`<div role="main">
       ${post({ author: '其他作者', link: `${PAGE}/posts/pfbidOther`, message: '其他貼文' })}

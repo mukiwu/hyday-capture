@@ -17,8 +17,6 @@ const ARTICLE = '[role="article"]'
 /** Facebook 的內部標記，可能隨改版消失，讀不到時改用最長的文字區塊 */
 const MESSAGE = '[data-ad-rendering-role="story_message"], [data-ad-preview="message"]'
 const HEADING = '[data-ad-rendering-role="profile_name"], h2, h3, h4'
-/** 留言的時間連結指向貼文，但多帶留言編號 */
-const COMMENT_LINK = 'a[href*="comment_id="]'
 const SEE_MORE = /^(查看更多|顯示更多|展开|See more|もっと見る|더 보기)$/i
 const EXPAND_TIMEOUT_MS = 1_500
 /** 小於這個寬度的是頭像與表情 */
@@ -42,13 +40,9 @@ export function isFacebookPostPage(url: string): boolean {
 type Permalink = { id: string; url: string }
 
 /** 單篇貼文的網址去掉追蹤參數；不是指向單篇貼文的連結回 undefined */
-function permalink(href: string, base: string): Permalink | undefined {
-  let url: URL
-  try {
-    url = new URL(href, base)
-  } catch {
-    return undefined
-  }
+function permalink(href: string): Permalink | undefined {
+  if (!URL.canParse(href)) return undefined
+  const url = new URL(href)
   if (!HOST.test(url.hostname)) return undefined
   const path = url.pathname.replace(/\/+$/, '')
   const id = /\/(?:posts|permalink)\/(?:[^/]+\/)?([^/]+)$/.exec(path)?.[1]
@@ -65,16 +59,32 @@ function ownedBy(article: Element) {
   return (el: Element) => el.closest(ARTICLE) === article
 }
 
-/** 貼文自己的網址，也就是時間連結。標題與內文裡的連結指向別篇貼文，排除後的第一個才是 */
-function permalinkOf(article: Element, base: string): Permalink | undefined {
-  return Array.from(article.querySelectorAll(`a[href]:not(${COMMENT_LINK})`))
-    .filter((a) => ownedBy(article)(a) && !a.closest(`${MESSAGE}, ${HEADING}`))
-    .map((a) => permalink(a.getAttribute('href') ?? '', base))
-    .find((link) => link !== undefined)
+/**
+ * 貼文或留言自己的時間連結，身分只由它決定：指向哪一篇，以及是不是留言。
+ *
+ * 它固定在作者名稱之後、內文之前（2026-12-28 實測），所以內文與分享卡片裡指向別篇的連結
+ * 不算。還沒載入網址的時間連結是 `#`，解析後會變成目前網址，同樣不算
+ */
+function timeLink(article: Element): HTMLAnchorElement | undefined {
+  const [message] = Array.from(article.querySelectorAll(MESSAGE)).filter(ownedBy(article))
+  return Array.from(article.querySelectorAll<HTMLAnchorElement>('a[href]')).find(
+    (a) =>
+      ownedBy(article)(a) &&
+      !a.closest(HEADING) &&
+      !(message && message.compareDocumentPosition(a) & Node.DOCUMENT_POSITION_FOLLOWING) &&
+      !message?.contains(a) &&
+      !a.getAttribute('href')?.startsWith('#') &&
+      permalink(a.href) !== undefined,
+  )
+}
+
+function permalinkOf(article: Element): Permalink | undefined {
+  const link = timeLink(article)
+  return link && permalink(link.href)
 }
 
 function isComment(article: Element): boolean {
-  return Array.from(article.querySelectorAll(COMMENT_LINK)).some(ownedBy(article))
+  return timeLink(article)?.href.includes('comment_id=') ?? false
 }
 
 /** 貼文附的影片。內文裡提到的其他影片連結不算 */
@@ -202,7 +212,7 @@ export async function readSelectedPost(
   if (!article) return undefined
   const author = authorOf(article)
   return {
-    url: (permalinkOf(article, pageUrl) ?? permalink(pageUrl, pageUrl))?.url ?? pageUrl,
+    url: (permalinkOf(article) ?? permalink(pageUrl))?.url ?? pageUrl,
     title: titleFrom(await textOf(article, pageUrl), author),
     ...(author && { author }),
   }
@@ -212,11 +222,11 @@ export async function extractFacebookPost(
   document: Document,
   pageUrl: string,
 ): Promise<FacebookPost | undefined> {
-  const page = permalink(pageUrl, pageUrl)
+  const page = permalink(pageUrl)
   const posts = postsOnScreen(document)
   // 單篇貼文的網址只認那一篇，對不到就不存，避免存成別人的貼文
   const article = page
-    ? posts.find((post) => permalinkOf(post, pageUrl)?.id === page.id)
+    ? posts.find((post) => permalinkOf(post)?.id === page.id)
     : closestToCenter(posts, document)
   if (!article) return undefined
   const own = ownedBy(article)
@@ -249,7 +259,7 @@ export async function extractFacebookPost(
 
   const author = authorOf(article)
   return {
-    url: (page ?? permalinkOf(article, pageUrl))?.url ?? video ?? pageUrl,
+    url: (page ?? permalinkOf(article))?.url ?? video ?? pageUrl,
     title: titleFrom(text, author),
     ...(author && { author }),
     contentMarkdown,
