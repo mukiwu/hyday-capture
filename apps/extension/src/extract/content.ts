@@ -16,7 +16,7 @@ export type ExtractResponse =
   | { ok: false; error: string }
 
 async function extract(page: Page): Promise<ExtractedContent> {
-  const { contentMarkdown, metadata } = await sourceFor(page.url).extract(page)
+  const { contentMarkdown, metadata } = await sourceFor(page).extract(page)
   return { ...metadata, contentMarkdown: normalizeExtractedMarkdown(contentMarkdown, metadata.url) }
 }
 
@@ -30,7 +30,7 @@ async function extractSelection(page: Page): Promise<ExtractedContent> {
   if (!text) {
     throw new Error('沒有選取任何內容，請先選取一段文字再擷取')
   }
-  const { metadata } = await sourceFor(page.url).extract(page)
+  const { metadata } = await sourceFor(page).extract(page)
   return buildSelectionExtractedContent(text, metadata)
 }
 

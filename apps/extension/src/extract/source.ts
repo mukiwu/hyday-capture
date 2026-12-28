@@ -10,7 +10,7 @@ export type ParsedPage = {
 
 /** 一個來源平台的擷取規則 */
 export type Source = {
-  matches(url: string): boolean
+  matches(page: Page): boolean
   extract(page: Page): Promise<ParsedPage>
 }
 
