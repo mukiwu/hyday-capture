@@ -70,7 +70,7 @@ function videoLabel(url: URL): string {
   } catch {
     // URL 已符合播放契約時，不因檔名 percent encoding 不完整而丟掉影片。
   }
-  return decoded.replace(/[\[\]]/g, '\\$&')
+  return decoded.replace(/\s+/g, ' ').replace(/[\\`<&[\]]/g, '\\$&')
 }
 
 function markdownDestination(value: string): string {
