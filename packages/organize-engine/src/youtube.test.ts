@@ -84,13 +84,13 @@ describe('youtubeChapterOutline', () => {
     const transcript = [
       '## Transcript',
       '',
-      '### 示範開場',
+      '### 示範 開場',
       '',
       '**0:04** · 第一句示範字幕。',
       '',
       '**0:06** · 第二句示範字幕。',
       '',
-      '### 示範預告',
+      '### 示範 預告',
       '',
       '**1:07** · 第三句示範字幕。',
       '',
@@ -98,8 +98,8 @@ describe('youtubeChapterOutline', () => {
 
     expect(youtubeChapterOutline(transcript, video)).toBe(
       [
-        '- [0:04](https://www.youtube.com/watch?v=aircAruvnKk&t=4) 示範開場',
-        '- [1:07](https://www.youtube.com/watch?v=aircAruvnKk&t=67) 示範預告',
+        '- [0:04](https://www.youtube.com/watch?v=aircAruvnKk&t=4) 示範 開場',
+        '- [1:07](https://www.youtube.com/watch?v=aircAruvnKk&t=67) 示範 預告',
       ].join('\n'),
     )
   })

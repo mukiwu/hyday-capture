@@ -58,10 +58,10 @@ describe('retitleRawClipping', () => {
 describe('標題裡的半形直線', () => {
   // hyday-source #330：| 是 Hyday 雙鏈的分隔符號，外部標題進來時就換成 -
   it('檔名與 frontmatter 標題都把 | 換成 -，兩邊一致', () => {
-    const title = '【#博音】EP242 | 談判大叔'
-    expect(rawClippingFilename(title, 'https://example.com/x')).toBe('【#博音】EP242 - 談判大叔.md')
+    const title = '【#示範節目】EP1 | 示範單集'
+    expect(rawClippingFilename(title, 'https://example.com/x')).toBe('【#示範節目】EP1 - 示範單集.md')
     const { fm } = split(buildRawClipping({ extracted: fixture({ title }), now: NOW }).markdown)
-    expect(fm).toContain('EP242 - 談判大叔')
+    expect(fm).toContain('EP1 - 示範單集')
     expect(fm).not.toContain('|')
   })
 })

@@ -33,7 +33,7 @@ describe('videoFromScriptJson', () => {
   const story = (videoId: string, text: string) => ({
     attachments: [{ media: { id: videoId } }],
     message: { text },
-    creation_time: 1789635022,
+    creation_time: 1767225600,
     actors: [{ name: '作者名' }],
   })
 
@@ -42,7 +42,7 @@ describe('videoFromScriptJson', () => {
     expect(videoFromScriptJson(json, '42')).toEqual({
       caption: '說明\n#tag',
       author: '作者名',
-      published: new Date(1789635022 * 1000).toISOString(),
+      published: new Date(1767225600 * 1000).toISOString(),
     })
   })
 
@@ -83,7 +83,7 @@ describe('videoFromScriptJson', () => {
     const expected = {
       caption: '說明',
       author: '作者名',
-      published: new Date(1789635022 * 1000).toISOString(),
+      published: new Date(1767225600 * 1000).toISOString(),
     }
     expect(videoFromScriptJson([story('42', '說明'), empty], '42')).toEqual(expected)
     expect(videoFromScriptJson([empty, story('42', '說明')], '42')).toEqual(expected)
@@ -143,7 +143,7 @@ describe('facebookVideoMarkdown 無法嵌入', () => {
 
 describe('facebookVideoTitle', () => {
   it('拿說明第一行當標題，過長截斷', () => {
-    expect(facebookVideoTitle('🥔 韓式煎餅\n第二行', '作者')).toBe('🥔 韓式煎餅')
+    expect(facebookVideoTitle('🎈 示範說明\n第二行', '作者')).toBe('🎈 示範說明')
     expect(facebookVideoTitle('字'.repeat(80), '作者')).toBe('字'.repeat(60) + '…')
   })
 

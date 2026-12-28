@@ -39,7 +39,7 @@ describe('attachmentIdFrom', () => {
   // 2026-09-05 實測：剪貼簿 HTML 的 img 是 attachment: 內部協定，
   // 同一張圖在頁面 DOM 裡是 app.notion.com/image/ 的 proxy 網址，
   // 兩邊都認得出同一個 id，才配得回可下載的網址
-  const ID = '00000000-0000-4000-8000-000000000001'
+  const ID = 'abcdef00-0000-4000-8000-000000000001'
   const FROM_CLIPBOARD = `attachment:${ID}:demo_divider.png`
 
   it('認得剪貼簿那份的 attachment 協定', () => {
@@ -73,7 +73,7 @@ describe('attachmentIdFrom', () => {
 
 describe('resolveAttachmentImages', () => {
   // Notion 剪貼簿那份的 img 只帶 src 與 alt（2026-09-05 實測 8 張都是）
-  const ID = '00000000-0000-4000-8000-000000000001'
+  const ID = 'abcdef00-0000-4000-8000-000000000001'
   const PROXY = `https://app.notion.com/image/attachment%3A${ID}%3Adivider.png?table=block&width=1420`
   const resolve = (id: string) => (id === ID ? PROXY : undefined)
 
@@ -120,8 +120,8 @@ describe('resolveAttachmentImages', () => {
 
 describe('notionTitleFrom', () => {
   it('去掉 Notion 接在後面的站名', () => {
-    expect(notionTitleFrom('01｜怎麼跳脫普通人賽道，成為掌控生活的現代人？ | Notion')).toBe(
-      '01｜怎麼跳脫普通人賽道，成為掌控生活的現代人？',
+    expect(notionTitleFrom('01｜如何整理示範筆記，讓每個單元更容易閱讀？ | Notion')).toBe(
+      '01｜如何整理示範筆記，讓每個單元更容易閱讀？',
     )
   })
 

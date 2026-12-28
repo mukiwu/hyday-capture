@@ -134,7 +134,7 @@ export function formatYouTubeDescription(description: string | undefined, video:
     .join('\n')
 }
 
-/** Defuddle 字幕的章節標題行，例如 `### 示範開場` */
+/** Defuddle 字幕的章節標題行，例如 `### 示範 開場` */
 const TRANSCRIPT_CHAPTER_RE = /^###\s+(.+?)\s*$/
 /** Defuddle 字幕的句首時間戳，例如 `**0:04** · 第一句示範字幕。` */
 const TRANSCRIPT_TIMESTAMP_RE = /^\*\*(\d{1,4}):([0-5][0-9])(?::([0-5][0-9]))?\*\*/

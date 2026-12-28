@@ -122,7 +122,7 @@ describe('打包後的 content script', () => {
     const response = await extractFromPage(packaged, {
       url: 'https://www.facebook.com/reel/42',
       html: `<html><body>${json(reelStory({ actors: [{ name: '示範作者' }] }))}
-        ${json(reelStory({ message: { text: '示範說明' }, creation_time: 1789635022 }))}${reelCard}</body></html>`,
+        ${json(reelStory({ message: { text: '示範說明' }, creation_time: 1767225600 }))}${reelCard}</body></html>`,
       fetch: async () => new Response('<video></video>'),
     })
     expect(response).toMatchObject({
@@ -130,7 +130,7 @@ describe('打包後的 content script', () => {
       data: {
         title: '示範說明',
         author: '示範作者',
-        published: '2026-09-17T08:50:22.000Z',
+        published: '2026-01-01T00:00:00.000Z',
         contentMarkdown: 'https://www.facebook.com/reel/42\n\n示範說明',
       },
     })
