@@ -206,10 +206,32 @@ describe('extractFacebookPost', () => {
     })
   })
 
-  it('標頭有兩個名稱、但不是分享貼文時，不標示原作者', async () => {
-    const group = '<div data-ad-rendering-role="profile_name"><h3><a href="/groups/demo">示範社團</a></h3></div>'
-    render(`<div role="main">${post({ message: '社團貼文' }).replace('<div data-ad-rendering-role="profile_name">', `${group}$&`)}</div>`)
-    expect((await extractFacebookPost(document, 'https://www.facebook.com/groups/demo'))?.contentMarkdown).toBe('社團貼文')
+  describe('單篇社團貼文', () => {
+    const GROUP = 'https://www.facebook.com/groups/demo'
+    const groupPost = (member: string) => `<div role="dialog" aria-modal="true"><div role="article">
+      <a href="/groups/demo/"><img src="https://cdn.example/g.jpg"></a><a href="/groups/demo/user/7/"><img src="https://cdn.example/u.jpg"></a>
+      <div data-ad-rendering-role="profile_name"><h3><a href="/groups/demo/?__tn__=x">示範社團</a></h3></div>
+      ${member}<a href="/groups/demo/?multi_permalinks=456&amp;__tn__=x">3 小時</a>
+      <div data-ad-rendering-role="story_message"><div dir="auto">社團貼文</div></div></div></div>`
+
+    it('以參數裡的編號核對貼文，作者是成員而不是社團', async () => {
+      render(groupPost('<a href="/groups/demo/user/7/?__tn__=x">示範成員</a>'))
+      expect(await extractFacebookPost(document, `${GROUP}/posts/456/`)).toMatchObject({
+        url: `${GROUP}/posts/456`,
+        author: '示範成員',
+        contentMarkdown: '社團貼文',
+      })
+      expect(await extractFacebookPost(document, `${GROUP}/posts/999/`)).toBeUndefined()
+      const selected = document.querySelector('[data-ad-rendering-role="story_message"] div')!.firstChild
+      expect(await readSelectedPost(selected, PAGE)).toMatchObject({ url: `${GROUP}/posts/456`, author: '示範成員' })
+    })
+
+    it('匿名發文不把社團名稱當成作者', async () => {
+      render(groupPost('<span>匿名成員</span>'))
+      const result = await extractFacebookPost(document, `${GROUP}/posts/456/`)
+      expect(result?.contentMarkdown).toBe('社團貼文')
+      expect(result).not.toHaveProperty('author')
+    })
   })
 
   it('照片頁的留言不當成貼文', async () => {

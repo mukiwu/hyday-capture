@@ -19,6 +19,8 @@ const ARTICLE = '[role="article"]'
 const MESSAGE = '[data-ad-rendering-role="story_message"], [data-ad-preview="message"]'
 const AUTHOR = '[data-ad-rendering-role="profile_name"]'
 const HEADING = 'h2, h3, h4'
+const GROUP_PATH = /^\/groups\/[^/]+\/?$/
+const GROUP_MEMBER_PATH = /^\/groups\/[^/]+\/user\//
 const SEE_MORE = /^(查看更多|顯示更多|展开|See more|もっと見る|더 보기)$/i
 const EXPAND_TIMEOUT_MS = 1_500
 /** 小於這個寬度的是頭像與表情 */
@@ -54,6 +56,11 @@ function permalink(href: string): Permalink | undefined {
   if (/^\/(permalink|story)\.php$/.test(path) && story && owner) {
     return { id: story, url: `https://www.facebook.com/permalink.php?story_fbid=${story}&id=${owner}` }
   }
+  // 單篇社團貼文的時間連結把貼文編號放在參數裡
+  const groupPost = url.searchParams.get('multi_permalinks')
+  if (GROUP_PATH.test(path) && groupPost && /^\d+$/.test(groupPost)) {
+    return { id: groupPost, url: `https://www.facebook.com${path}/posts/${groupPost}` }
+  }
   return undefined
 }
 
@@ -65,7 +72,7 @@ function isAfter(el: Element, reference: Element): boolean {
   return Boolean(reference.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)
 }
 
-/** 作者名稱的區塊。分享貼文有兩個，第一個是分享者，第二個是原作者；留言沒有 */
+/** 標頭的名稱區塊。分享貼文有兩個，第一個是分享者，第二個是原作者；留言沒有 */
 function authorBlocks(article: Element): Element[] {
   const named = Array.from(article.querySelectorAll(AUTHOR)).filter(ownedBy(article))
   return named.length > 0 ? named : Array.from(article.querySelectorAll(HEADING)).filter(ownedBy(article)).slice(0, 1)
@@ -75,6 +82,11 @@ function authorBlocks(article: Element): Element[] {
 function loadedHref(a: HTMLAnchorElement): string | undefined {
   const raw = a.getAttribute('href')
   return raw && !raw.startsWith('#') ? a.href : undefined
+}
+
+function pathOf(a: HTMLAnchorElement | null | undefined): string {
+  const href = a && loadedHref(a)
+  return href && URL.canParse(href) ? new URL(href).pathname : ''
 }
 
 /**
@@ -197,16 +209,35 @@ function messageHtml(message: HTMLElement, base: string): string {
   return clone.innerHTML
 }
 
-/**
- * 分享貼文裡原作者的名稱區塊。分享者的時間連結在兩個名稱之間；
- * 沒有的話，兩個名稱都屬於同一篇的標頭，例如社團與作者
- */
+/** 分享貼文裡原作者的名稱區塊 */
 function originalAuthor(article: Element): Element | undefined {
-  return timeLink(article) && authorBlocks(article)[1]
+  return authorBlocks(article)[1]
 }
 
-function nameIn(block: Element | undefined): string | undefined {
-  return (block?.querySelector('a') ?? block)?.textContent?.trim() || undefined
+/**
+ * 貼文的作者。單篇社團貼文的名稱區塊是社團，作者是它與時間之間的成員連結；
+ * 匿名發文沒有成員連結，不把社團名稱當成作者（2026-12-28 實測）
+ */
+function postAuthor(article: Element): Element | undefined {
+  const [block] = authorBlocks(article)
+  const name = block?.querySelector('a')
+  const isGroup = GROUP_PATH.test(pathOf(name))
+  if (!block || !isGroup) return block
+  const time = timeLink(article)
+  return Array.from(article.querySelectorAll('a')).find(
+    (a) =>
+      ownedBy(article)(a) &&
+      isAfter(a, block) &&
+      !block.contains(a) &&
+      time !== undefined &&
+      isAfter(time, a) &&
+      GROUP_MEMBER_PATH.test(pathOf(a)) &&
+      a.textContent?.trim(),
+  )
+}
+
+function nameIn(author: Element | undefined): string | undefined {
+  return (author?.querySelector('a') ?? author)?.textContent?.trim() || undefined
 }
 
 function titleFrom(markdown: string, author: string | undefined): string {
@@ -223,8 +254,8 @@ function titleFrom(markdown: string, author: string | undefined): string {
   return author ? `${author} 的貼文` : 'Facebook 貼文'
 }
 
-function profileUrl(block: Element | undefined): string | undefined {
-  const link = block?.querySelector('a')
+function profileUrl(author: Element | undefined): string | undefined {
+  const link = author?.closest('a') ?? author?.querySelector('a')
   const href = link && loadedHref(link)
   if (!href) return undefined
   const { pathname, searchParams } = new URL(href)
@@ -235,7 +266,7 @@ function profileUrl(block: Element | undefined): string | undefined {
 type PostText = { title: string; markdown: string; hasText: boolean }
 
 async function textOf(article: HTMLElement, pageUrl: string): Promise<PostText> {
-  const [author] = authorBlocks(article)
+  const author = postAuthor(article)
   const original = originalAuthor(article)
   const toMarkdown = await loadMarkdownConverter()
   const restore = hardenParagraphs(article.ownerDocument)
@@ -278,11 +309,11 @@ export async function readSelectedPost(
   const original = originalAuthor(article)
   const block = original && selected?.parentElement && isAfter(selected.parentElement, original)
     ? original
-    : authorBlocks(article)[0]
+    : postAuthor(article)
   const author = article === inner ? nameIn(block) : undefined
   return {
     // 讀不到貼文網址時記作者的頁面，不記目前網址：那可能是另一篇貼文
-    url: permalinkOf(article)?.url ?? videoIn(article) ?? profileUrl(authorBlocks(article)[0]) ?? pageUrl,
+    url: permalinkOf(article)?.url ?? videoIn(article) ?? profileUrl(postAuthor(article)) ?? pageUrl,
     title: (await textOf(article, pageUrl)).title,
     ...(author && { author }),
   }
@@ -329,7 +360,7 @@ export async function extractFacebookPost(
     .join('\n\n')
   if (!hasText && !video && images.size === 0) return undefined
 
-  const author = nameIn(authorBlocks(article)[0])
+  const author = nameIn(postAuthor(article))
   return {
     url: (page ?? permalinkOf(article))?.url ?? video ?? pageUrl,
     title,
