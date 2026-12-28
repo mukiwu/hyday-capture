@@ -7,7 +7,6 @@ export {
   INBOX_TAG,
 } from './rawClipping'
 export type { RawClippingInput, RawClippingOutput } from './rawClipping'
-export { PARAGRAPH_BREAK_TOKEN, applyParagraphBreaks } from './paragraphBreaks'
 export {
   ASSETS_DIR,
   assetFileName,
@@ -25,7 +24,7 @@ export {
   youtubeTimestampUrl,
 } from './youtube'
 export type { YouTubeVideo } from './youtube'
-export { convertVideoEmbedsToMarkdown } from './videoEmbeds'
+export { bareYouTubeLinks, mp4Video } from './videoEmbeds'
 export { safeFileStem, appendCollisionSuffix } from './filename'
 export { serializeFrontmatter, formatTimestamp, yamlScalar } from './frontmatter'
 export type { ArrayStyle } from './frontmatter'

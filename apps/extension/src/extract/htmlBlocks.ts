@@ -1,0 +1,105 @@
+/** 在 HTML 裡把一段內容拆成獨立段落。在轉成 Markdown 之前處理，轉完之後就不必再插入換行 */
+
+/** 這些容器裡的內容只能寫成一行，拆開會破壞表格、標題、清單、連結與程式碼 */
+export const SINGLE_LINE_CONTAINERS =
+  'td, th, caption, li, h1, h2, h3, h4, h5, h6, a, pre, code, sup, sub, math, svg, video, audio, summary, dt'
+const BLOCKS =
+  'p, div, section, article, main, aside, header, footer, nav, blockquote, figure, figcaption, address, center, ' +
+  'form, fieldset, details, dl, dd, ul, ol, table, pre, hr, h1, h2, h3, h4, h5, h6, body'
+
+/** 節點所在的區塊，以及它在區塊裡最外層的祖先 */
+function positionOf(node: Element): { block: Element; top: Element } {
+  let top = node
+  while (top.parentElement && !top.parentElement.matches(BLOCKS)) top = top.parentElement
+  return { block: top.parentElement ?? top, top }
+}
+
+function isBlock(node: Node): boolean {
+  return node.nodeType === 1 && (node as Element).matches(BLOCKS)
+}
+
+/** 同一層裡排在前面、還沒遇到其他區塊的節點 */
+function inlineBefore(node: Node): Node[] {
+  const nodes: Node[] = []
+  for (let previous = node.previousSibling; previous && !isBlock(previous); previous = previous.previousSibling) {
+    nodes.unshift(previous)
+  }
+  return nodes
+}
+
+function hasContent(el: Element): boolean {
+  return Boolean(el.textContent?.trim()) || el.querySelector('img, video, audio, iframe, svg, math') !== null
+}
+
+/** 把同一行裡排在節點前面的內容移到自己的段落，粗體這類跨越節點的格式會各保留一份。沒有內容時回 undefined */
+function splitBefore(node: Element): Element | undefined {
+  const { block, top } = positionOf(node)
+  let moved: Node[] = []
+  for (let current = node; ; current = current.parentElement!) {
+    moved.unshift(...inlineBefore(current))
+    if (current === top) break
+    const copy = current.parentElement!.cloneNode(false) as Element
+    copy.append(...moved)
+    moved = hasContent(copy) ? [copy] : []
+  }
+  const paragraph = node.ownerDocument.createElement('p')
+  paragraph.append(...moved)
+  if (!hasContent(paragraph)) return undefined
+  insertBlock(paragraph, block, top)
+  return paragraph
+}
+
+/** 段落裡不能再放段落，要放在它前面 */
+function insertBlock(paragraph: Element, block: Element, top: Element): void {
+  if (block.tagName === 'P') block.before(paragraph)
+  else top.before(paragraph)
+}
+
+/** 讓元素自成一個段落 */
+export function isolate(el: Element): void {
+  splitBefore(el)
+  const { block, top } = positionOf(el)
+  const paragraph = el.ownerDocument.createElement('p')
+  insertBlock(paragraph, block, top)
+  paragraph.append(el)
+}
+
+/**
+ * 原文作者按 Enter 的意圖就是分段，`<br>` 只是那個平台的實作方式，所以都拆成段落（2026-07-26 決定）。
+ * 段落開頭的 - 與編號是作者自己打的清單，轉換器會跳脫一般段落開頭的這些符號，因此改成真正的清單
+ */
+export function splitLineBreaks(page: Document): void {
+  const breaks = Array.from(page.querySelectorAll('br')).filter((br) => !br.closest(SINGLE_LINE_CONTAINERS))
+  const ends: Element[] = []
+  const seen = new Set<Node>()
+  for (const br of breaks) {
+    // 最後一個 br 之後的內容也要成為段落，先在行尾補一個
+    const { block, top } = positionOf(br)
+    if (seen.has(top)) continue
+    let last: Node = top
+    seen.add(last)
+    while (last.nextSibling && !isBlock(last.nextSibling)) seen.add((last = last.nextSibling))
+    const end = page.createElement('br')
+    if (last === top) top.after(end)
+    else block.insertBefore(end, last.nextSibling)
+    ends.push(end)
+  }
+  for (const br of [...breaks, ...ends]) {
+    const line = splitBefore(br)
+    if (line) asList(line)
+    br.remove()
+  }
+}
+
+function asList(paragraph: Element): void {
+  const marker = /^\s*(?:[-*+]|(\d{1,9})\.)\s+(?=\S)/.exec(paragraph.textContent ?? '')
+  const first = paragraph.ownerDocument.createTreeWalker(paragraph, 4 /* NodeFilter.SHOW_TEXT */).nextNode() as Text | null
+  if (!marker || !first?.data.startsWith(marker[0])) return
+  first.data = first.data.slice(marker[0].length)
+  const list = paragraph.ownerDocument.createElement(marker[1] ? 'ol' : 'ul')
+  if (marker[1]) list.setAttribute('start', marker[1])
+  const item = paragraph.ownerDocument.createElement('li')
+  item.append(...paragraph.childNodes)
+  list.append(item)
+  paragraph.replaceWith(list)
+}

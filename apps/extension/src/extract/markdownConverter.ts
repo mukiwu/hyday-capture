@@ -1,3 +1,5 @@
+import { prepareVideos } from './videoEmbeds'
+
 /**
  * defuddle/full 的 HTML→Markdown 轉換器（內部走 turndown）。
  *
@@ -19,4 +21,15 @@ export async function loadMarkdownConverter(): Promise<MarkdownConverter> {
     throw new Error('defuddle 的 markdown 轉換器不見了，可能是版本改了匯出形狀')
   }
   return convert
+}
+
+/** 整理好影片再轉成 Markdown，轉換後就不需要再插入內容 */
+export async function markdownFrom(page: Document, url: string): Promise<string> {
+  const convert = await loadMarkdownConverter()
+  prepareVideos(page, url)
+  return convert(page.body.innerHTML, url)
+}
+
+export function parseHtml(html: string): Document {
+  return new DOMParser().parseFromString(html, 'text/html')
 }
