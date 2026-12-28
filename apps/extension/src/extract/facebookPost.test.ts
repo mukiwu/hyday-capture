@@ -97,6 +97,14 @@ describe('isFacebookPostPage', () => {
 })
 
 describe('extractFacebookPost', () => {
+  it('每行一個區塊的內文逐行保留，空行、清單符號、編號與標籤都照原文顯示', async () => {
+    const lines = ['開場白 😀', '<br>', '- 項目甲', '1. 第一步', '#標籤 接著說明', '最後一行']
+    render(`<div role="main">${post({ message: lines.map((line) => `<div dir="auto">${line}</div>`).join('') })}</div>`)
+    expect((await extractFacebookPost(document, POST))?.contentMarkdown).toBe(
+      ['開場白 😀', '\\- 項目甲', '1\\. 第一步', '\\#標籤 接著說明', '最後一行'].join('\n\n'),
+    )
+  })
+
   it('單篇貼文只留貼文文字與圖片，不含留言、介面文字與頭像', async () => {
     render(`<div role="main">${post({
       message: '<div dir="auto">第一行</div><div dir="auto">第二行 <img alt="😀" src="https://static.example/e.png"></div>',
