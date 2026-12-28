@@ -3,7 +3,7 @@
 /** 這些容器裡的內容只能寫成一行，拆開會破壞表格、標題、清單、連結與程式碼 */
 export const SINGLE_LINE_CONTAINERS =
   'td, th, caption, li, h1, h2, h3, h4, h5, h6, a, pre, code, sup, sub, math, svg, video, audio, summary, dt'
-const MEDIA = 'img, video, audio, iframe, svg, math'
+const MEDIA = 'img, video, audio, iframe, embed, object, svg, math'
 const BLOCKS =
   'p, div, section, article, main, aside, header, footer, nav, blockquote, figure, figcaption, address, center, ' +
   'form, fieldset, details, dl, dd, ul, ol, table, pre, hr, h1, h2, h3, h4, h5, h6, body'

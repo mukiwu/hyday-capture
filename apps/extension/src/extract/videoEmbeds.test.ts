@@ -24,6 +24,12 @@ describe('內嵌影片', () => {
     expect(await convert(`<div>前文</div>${html}<p>後文</p>`)).toBe(`前文\n\n${expected}\n\n後文`)
   })
 
+  it.each(['<embed src="https://e.com/a.mp4">', '<object data="https://e.com/a.mp4"></object>'])('前後都是換行的 %s 不會遺失', async (html) => {
+    const page = parseHtml(`<p>前文<br>${html}<br>後文</p>`)
+    splitLineBreaks(page)
+    expect(await markdownFrom(page, 'https://example.com/')).toBe('前文\n\n[a.mp4](https://e.com/a.mp4)\n\n後文')
+  })
+
   it('作者自己打的清單裡只留連結', async () => {
     const page = parseHtml(`<p>影片<br>- ${FRAME}<br>- 說明</p>`)
     splitLineBreaks(page)
