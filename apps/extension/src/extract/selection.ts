@@ -237,7 +237,7 @@ function tidy(doc: Document, pageUrl: string, preserveNewlines: boolean): void {
   // 先處理 source，影片才知道還有沒有可用的來源
   for (const media of [...doc.querySelectorAll('source'), ...doc.querySelectorAll('iframe, video, audio')]) {
     const url = webUrl(media.getAttribute('src') ?? media.getAttribute('data-src'), pageUrl)
-    if (url) media.setAttribute('src', media.tagName === 'IFRAME' ? url.replace(/[()[\]]/g, percentEncode) : url)
+    if (url) media.setAttribute('src', url.replace(/[()[\]]/g, percentEncode))
     else media.removeAttribute('src')
     if (/^(VIDEO|AUDIO|SOURCE)$/.test(media.tagName) && !url && !media.querySelector('source')) media.remove()
     if (media.tagName !== 'IFRAME' || (url && EMBED_HOST.test(new URL(url).hostname))) continue

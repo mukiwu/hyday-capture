@@ -682,10 +682,16 @@ describe('打包後的 content script', () => {
       ['段落', '<p src="x.com/a) &lt;img src=x onerror=run()&gt; (/status/1">字</p>'],
       ['行內程式碼', '<p>字<code src="x.com/">&lt;img src=x onerror=run()&gt;</code></p>'],
       ['內嵌貼文', '<p>字</p><iframe src="https://x.com/a)[按](javascript:run()/status/1"></iframe>'],
+      ['影片', '<p>字</p><video src="https://x.com/a)[按](javascript:run()/status/1"></video>'],
+      ['音訊', '<p>字</p><audio src="https://x.com/a)[按](javascript:run()/status/1"></audio>'],
+      ['影片來源', '<p>字</p><video><source src="https://x.com/a)[按](javascript:run()/status/1"></video><source src="https://x.com/a)[按](javascript:run()/status/1">'],
+      ['影片封面與字幕', '<p>字</p><video src="/a.webm" poster="https://x.com/a)[按](javascript:run()/status/1"><track src="https://x.com/a)[按](javascript:run()/status/1"></video>'],
+      ['圖片', '<p>字</p><img src="https://x.com/a)[按](javascript:run()/status/1">'],
+      ['連結', '<p>字 <a href="https://x.com/a)[按](javascript:run()/status/1">連</a></p>'],
     ])('帶有特殊網址的%s不會變成標籤或危險連結', async (_name, html) => {
       const markdown = await select(`<div id="pick">${html.replaceAll('&gt;', '>').replace(/src="[^"]*"/, (src) => src.replaceAll('&lt;', '<'))}</div>`, allWithFrames)
       expect(markdown).toContain('字')
-      expect(markdown.replace(/`[^`]*`/g, '')).not.toMatch(/<img|\]\(javascript/)
+      expect(markdown.replace(/`[^`]*`/g, '')).not.toMatch(/<img|(?<!\\)\]\(javascript/)
     })
 
     it('一般圖片、連結、信箱、影片與內嵌內容的網址照常保留', async () => {
