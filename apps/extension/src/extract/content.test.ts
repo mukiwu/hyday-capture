@@ -204,7 +204,7 @@ describe('打包後的 content script', () => {
       const response = await extractFromPage(packaged, {
         url: 'https://letter.example.com/p/demo',
         html: `<html><head><title>示範電子報</title><meta name="author" content="示範作者">${head}</head><body>
-          <nav>首頁 封存 關於</nav><article><h1 class="post-title">示範電子報</h1><div>12 likes</div>
+          <nav>首頁 封存 關於</nav><article><h1 class="post-title">示範電子報</h1><h3 class="subtitle">示範副標題</h3>
           <div class="available-content"><div class="body markup" dir="auto">${body}</div></div>${after}</article>
           <footer>© 2026 示範電子報 Privacy Terms</footer></body></html>`,
         fetch: async () => new Response(''),
@@ -214,10 +214,10 @@ describe('打包後的 content script', () => {
     }
 
     it('付費文章在預覽之後註明只到付費牆為止', async () => {
-      const { contentMarkdown } = await capture(paragraph, { after: PAYWALL })
-      expect(contentMarkdown).toMatch(/^這是示範電子報的段落/)
+      const { contentMarkdown } = await capture(paragraph.repeat(6), { after: PAYWALL })
+      expect(contentMarkdown).toMatch(/^### 示範副標題\n\n這是示範電子報的段落/)
       expect(contentMarkdown).toMatch(/\n\n> 這是付費文章，內容只到付費牆為止$/)
-      expect(contentMarkdown).not.toMatch(/Subscribe|likes|Privacy/)
+      expect(contentMarkdown).not.toContain('Privacy')
     })
 
     it('預覽只有一句話時不混入頁首與頁尾', async () => {

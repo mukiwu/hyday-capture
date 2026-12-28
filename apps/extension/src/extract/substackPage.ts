@@ -9,6 +9,8 @@ import type { Page, Source } from './source'
 
 const BODY = '.available-content .body.markup'
 const PAYWALL = '[data-testid="paywall"]'
+/** Defuddle 抽出的內文少於約 200 個英文字時，會放寬條件重抽，頁首與頁尾因此混入 */
+const SHORT_PREVIEW = 1_200
 const PLAYER = 'audio[data-testid="audio-element"]'
 
 /** 音訊的獨立播放頁；頁面沒有提供時使用文章本身的網址 */
@@ -24,10 +26,11 @@ export const substackSource: Source = {
   async extract(page) {
     const body = page.document.querySelector(BODY)
     const paywalled = page.document.querySelector(PAYWALL) !== null
-    const hasPreview = Boolean(body?.textContent?.trim() || body?.querySelector('img'))
+    const previewLength = body?.textContent?.trim().length ?? 0
+    const hasPreview = previewLength > 0 || Boolean(body?.querySelector('img'))
 
-    // 預覽很短時，內容評分會改選頁首與頁尾，因此付費文章直接指定內文範圍
-    const article = await extractArticle(page, paywalled && hasPreview ? BODY : undefined)
+    const onlyBody = paywalled && hasPreview && previewLength < SHORT_PREVIEW
+    const article = await extractArticle(page, onlyBody ? BODY : undefined)
     const blocks = [paywalled && !hasPreview ? page.url : article.contentMarkdown.trim()]
     if (page.document.querySelector(PLAYER)) blocks.push(`[收聽音訊](${audioUrl(page)})`)
     if (paywalled) {
