@@ -16,6 +16,7 @@ export type ExtractedPageMetadata = Omit<ExtractedContent, 'contentMarkdown'>
 const MARK = 'data-hyday-selection'
 /** 小於這個寬度的是表情與圖示，存文字說明就好 */
 const MAX_ICON_WIDTH = 50
+const KEPT_ATTRIBUTES = new Set(['href', 'src', 'data-src', 'alt', 'title', 'colspan', 'rowspan', 'start', 'controls'])
 /** 只選到內部幾列或幾行時，要連外層一起帶上，才看得出是清單、表格或程式碼 */
 const WRAPPERS = 'ul, ol, table, thead, tbody, tr'
 
@@ -93,6 +94,12 @@ function tidy(doc: Document, pageUrl: string, preserveNewlines: boolean): void {
     for (const text of texts) {
       const lines = text.data.split(/\n+/)
       if (lines.length > 1) text.replaceWith(...lines.flatMap((line, i) => (i ? [doc.createElement('br'), line] : [line])))
+    }
+  }
+  // 轉換器會把複雜的表格與影片原樣留成 HTML，只保留內容需要的屬性
+  for (const el of doc.body.querySelectorAll('*')) {
+    for (const name of el.getAttributeNames()) {
+      if (!KEPT_ATTRIBUTES.has(name) && !(name === 'class' && el.tagName === 'CODE')) el.removeAttribute(name)
     }
   }
 }

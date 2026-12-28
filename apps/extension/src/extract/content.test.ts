@@ -305,6 +305,15 @@ describe('打包後的 content script', () => {
       expect(markdown).toBe('看得到')
     })
 
+    it('合併儲存格的表格以 HTML 保留時，不帶原頁面的樣式與事件屬性', async () => {
+      const markdown = await select(
+        '<table id="pick"><tbody><tr><td colspan="2" style="color: red;" class="x" onclick="run()">合併</td></tr><tr><td>甲</td><td>乙</td></tr></tbody></table>',
+        all,
+      )
+      expect(markdown).toContain('<td colspan="2">合併</td>')
+      expect(markdown).not.toMatch(/style=|class=|onclick/)
+    })
+
     it('保留換行的貼文維持分段', async () => {
       const markdown = await select('<div id="pick" style="white-space: pre-wrap;">第一段\n\n第二段</div>', all)
       expect(markdown).toBe('第一段\n\n第二段')
