@@ -205,6 +205,12 @@ describe('unwrapLinkedImages', () => {
 })
 
 describe('rewriteImageUrls', () => {
+  it('圖片說明含 ]( 時保留完整說明', () => {
+    expect(rewriteImageUrls('![圖 \\[1\\](2)](https://e.com/a.png)', { 'https://e.com/a.png': 'a.png' })).toBe(
+      '![圖 \\[1\\](2)](assets/a.png)',
+    )
+  })
+
   it('把遠端網址換成 Hyday vault 資產路徑', () => {
     const md = '![圖片](https://e.com/1.png)'
     const out = rewriteImageUrls(md, { 'https://e.com/1.png': 'photo-1234abcd.png' })

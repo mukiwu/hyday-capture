@@ -22,9 +22,6 @@ const fetchFor = (pageUrl: string): typeof fetch => async (input, init) => {
   return fetch(input, init)
 }
 
-/** 貼文與引用的貼文，後者是 X 2026 年 11 月改版後的內部標記 */
-const X_POST = 'article, [data-slot="embedded-tweet-frame"]'
-
 /**
  * X 貼文不存別人的留言，原作者接續的串文仍會保留。
  *
@@ -36,11 +33,13 @@ function withoutReplies(document: Document, pageUrl: string): boolean {
   const [, author, id] = /^\/(\w+)\/status\/(\d+)/.exec(pathname) ?? []
   if (!X_HOST.test(hostname) || !author) return false
   const posts = Array.from(document.querySelectorAll('article')).filter((post) => !post.parentElement?.closest('article'))
-  // 引用的貼文也有自己的連結，不能算在外層貼文上
-  const linksTo = (post: Element, path: string) =>
-    Array.from(post.querySelectorAll(`a[href*="/${path}" i]`)).some((link) => link.closest(X_POST) === post)
-  const current = posts.findIndex((post) => linksTo(post, `status/${id}`))
-  return current >= 0 && posts.slice(0, current + 1).every((post) => linksTo(post, `${author}/status/`))
+  const current = posts.findIndex((post) => post.querySelector(`a[href*="/status/${id}"]`))
+  return current >= 0 && posts.slice(0, current + 1).every((post) => authorOf(post) === author.toLowerCase())
+}
+
+/** 貼文以作者的頭像與名稱開頭，第一個個人頁連結就是作者。內文與引用的貼文也有連結，但都在後面 */
+function authorOf(post: Element): string | undefined {
+  return Array.from(post.querySelectorAll('a'), (link) => /^\/(\w+)\/?$/.exec(link.pathname)?.[1]?.toLowerCase()).find(Boolean)
 }
 
 /**

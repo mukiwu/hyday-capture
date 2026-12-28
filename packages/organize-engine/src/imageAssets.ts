@@ -36,6 +36,9 @@ const ALLOWED_EXTENSIONS = new Set(Object.values(CONTENT_TYPE_EXTENSION))
 const IMAGE_RE =
   /!\[(?:\\.|[^\]\\])*\]\(\s*<?((?:\\[^\s]|[^()\s>\\]|\([^()\s]*\))+)>?(\s+"[^"]*")?\s*\)/g
 
+/** 圖片說明那一段，說明裡可以有跳脫的中括號 */
+const IMAGE_ALT = /^!\[(?:\\.|[^\]\\])*\]/
+
 /** 抽取器會把網址裡的括號寫成 \( 與 \)，還原後才是可以下載的網址 */
 function unescapeUrl(url: string): string {
   return url.replace(/\\([()])/g, '$1')
@@ -149,7 +152,7 @@ export function rewriteImageUrls(markdown: string, mapping: Record<string, strin
     chunk.replace(IMAGE_RE, (whole, url: string, title: string | undefined) => {
       const name = mapping[unescapeUrl(url)]
       if (!name) return whole
-      const alt = whole.slice(0, whole.indexOf('](') + 1)
+      const alt = IMAGE_ALT.exec(whole)?.[0] ?? '![]'
       // Hyday 的資產協定以 vault-root 的 assets/ 為基準；原料檔雖然位於 clippings/，
       // 這裡仍要輸出 vault-root 路徑，讓編輯器能把它轉成 hyday-asset://。
       return `${alt}(${ASSETS_DIR}/${name}${title ?? ''})`

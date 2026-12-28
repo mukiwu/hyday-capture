@@ -122,13 +122,15 @@ describe('打包後的 content script', () => {
       }
     })
 
-    it('改版後的頁面：上一則引用了回覆者的貼文時，仍不漏掉正在看的回覆', async () => {
-      const item = (author: string, id: string, text: string, quoted = '') =>
-        `<li><article><a href="/${author}">${author}</a><a href="/${author}/status/${id}">1 小時</a><div dir="auto" lang="zh">${text}</div>${quoted}</article></li>`
-      const quoted = '<div data-slot="embedded-tweet-frame"><a href="/visitor/status/9">舊貼文</a><div dir="auto" lang="zh">被引用的內容</div></div>'
+    it.each([
+      ['引用了', '<div data-slot="embedded-tweet-frame"><a href="/visitor">visitor</a><a href="/visitor/status/9">舊貼文</a><div dir="auto" lang="zh">被引用的內容</div></div>'],
+      ['內文連到', '<div dir="auto" lang="zh"><a href="https://x.com/visitor/status/9">舊貼文</a></div>'],
+    ])('改版後的頁面：上一則%s回覆者的其他貼文時，仍不漏掉正在看的回覆', async (_name, link) => {
+      const item = (author: string, id: string, text: string, rest = '') =>
+        `<li><article><a href="/${author}">${author}</a><a href="/${author}/status/${id}">1 小時</a><div dir="auto" lang="zh">${text}</div>${rest}</article></li>`
       const { contentMarkdown } = await capture(
         'visitor/status/3',
-        `<ul>${item('demo', '1', '原貼文', quoted)}${item('visitor', '3', '正在看的回覆')}</ul>`,
+        `<ul>${item('demo', '1', '原貼文', link)}${item('visitor', '3', '正在看的回覆')}</ul>`,
       )
       expect(contentMarkdown).toContain('正在看的回覆')
     })
