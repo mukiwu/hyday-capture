@@ -22,6 +22,8 @@ const PAGE_GLOBALS = [
   'Element',
   'HTMLElement',
   'MutationObserver',
+  'DataTransfer',
+  'ClipboardEvent',
 ] as const
 
 export type Packaged = { dir: string; entry: string }
