@@ -15,7 +15,7 @@ Hyday Capture 是專為 [Hyday](https://hyday.tw) 打造的網頁擷取工具。
 
 ## 隱私
 
-所有處理都在你的裝置上完成，沒有伺服器、沒有帳號、沒有追蹤，詳見 [PRIVACY.md](./PRIVACY.md)
+擷取的筆記只存放在你的裝置上，沒有開發者伺服器、沒有帳號、沒有追蹤，詳見 [PRIVACY.md](./PRIVACY.md)
 
 ## 開發
 
