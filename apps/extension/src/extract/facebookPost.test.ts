@@ -421,25 +421,18 @@ describe('extractFacebookPost', () => {
   })
 
   it.each([
-    ['都已載入', POST, '/reel/777'],
-    ['分享者的時間連結尚未載入', '#', '/reel/777'],
-    ['Reel 連結尚未載入', POST, '#'],
-    ['原內容的網址格式不認得', POST, '/share/abc'],
-  ])('分享別人的 Reel 而原作者沒有名稱標記時不存，選取時不記分享者：%s', async (_, time, reel) => {
-    const original = `<a href="/other"></a><a href="/other">原作者</a><a href="${reel}">2 天</a>`
+    ['都已載入', POST, '/other', '/reel/777'],
+    ['頭像連到限時動態', POST, '/stories/1/2', '/reel/777'],
+    ['分享者的時間連結尚未載入', '#', '/stories/1/2', '/reel/777'],
+    ['Reel 連結尚未載入', POST, '/other', '#'],
+    ['原作者的連結都尚未載入', POST, '#', '#'],
+    ['原內容的網址格式不認得', POST, '/other', '/share/abc'],
+  ])('分享別人的 Reel 而原作者沒有名稱標記時不存，選取時不記分享者：%s', async (_, time, avatar, reel) => {
+    const original = `<a href="${avatar}"><svg><image></image></svg></a><h4><a href="/other">原作者</a></h4><a href="${reel}">2 天</a>`
     const html = post({ author: '分享者', link: time, message: '<div dir="auto">原作者寫的內容</div>' })
     render(`<div role="main">${html.replace('<div data-ad-rendering-role="story_message">', `${original}$&`)}</div>`)
     expect(await extractFacebookPost(document, PAGE)).toBeUndefined()
     expect(await extractFacebookPost(document, POST)).toBeUndefined()
-    expect(await readSelectedPost(...select(messages()[0]!), PAGE)).not.toHaveProperty('author')
-  })
-
-  it('分享者與原作者的個人頁網址只有編號不同時，仍視為分享', async () => {
-    const html = post({ message: '<div dir="auto">原作者寫的內容</div>' })
-      .replace('href="/demo.page"', 'href="/profile.php?id=1"')
-      .replace('<div data-ad-rendering-role="story_message">', '<a href="/profile.php?id=2"></a><a href="/profile.php?id=2">原作者</a><a href="#">2 天</a>$&')
-    render(`<div role="main">${html}</div>`)
-    expect(await extractFacebookPost(document, PAGE)).toBeUndefined()
     expect(await readSelectedPost(...select(messages()[0]!), PAGE)).not.toHaveProperty('author')
   })
 

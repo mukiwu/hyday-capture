@@ -156,15 +156,14 @@ function headerLinks(article: Element): HTMLAnchorElement[] {
 
 /**
  * 分享別人的 Reel 時，原作者可能沒有名稱標記，內文卻是他寫的（2026-12-28 實測）。
- * 標頭會多出 Reel 連結，以及原作者的頭像與名稱，兩個連結指向同一頁。
- * 部分連結可能還沒載入網址，所以兩種跡象都看；標註的朋友與地點各只有一個連結
+ * 這時標頭會多出 Reel 連結與原作者的頭像。頭像可能連到個人頁或限時動態，也可能還沒載入網址，
+ * 所以只看它是沒有文字的圖片連結。自己寫的貼文，頭像在名稱之前；社團成員的頭像不算
  */
 function hasUnmarkedOriginal(article: Element): boolean {
   const links = headerLinks(article)
   const targets = links.map(targetOf).filter((target) => target !== undefined)
-  const author = profileUrl(nameBlocks(article)[0])
-  const pages = links.filter((a) => targetOf(a) === undefined).map(profileUrl)
-  return new Set(targets).size > 1 || pages.some((page, i) => page !== undefined && page !== author && pages.indexOf(page) !== i)
+  return new Set(targets).size > 1 ||
+    links.some((a) => !a.textContent?.trim() && a.querySelector('img, svg') && !GROUP_MEMBER_PATH.test(pathOf(a)))
 }
 
 /** 貼文自己的時間連結，指向哪一篇只由它決定。沒有網址的連結可能是追蹤這類操作，所以略過 */
