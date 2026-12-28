@@ -78,6 +78,7 @@ function copySelected(range: Range, view: Window, doc: Document): DocumentFragme
   const copy = (node: Node): Node | undefined => {
     if (!range.intersectsNode(node)) return undefined
     if (node.nodeType === 3) {
+      if (isBetweenGridLines(node as Text, view)) return undefined
       const start = node === range.startContainer ? range.startOffset : 0
       const end = node === range.endContainer ? range.endOffset : undefined
       return doc.createTextNode((node as Text).data.slice(start, end))
@@ -95,6 +96,13 @@ function copySelected(range: Range, view: Window, doc: Document): DocumentFragme
   const content = doc.createDocumentFragment()
   content.append(...copyChildren(elementOf(range.commonAncestorContainer)))
   return content
+}
+
+/** 每行是 grid 或 flex 項目的程式碼，行與行之間的換行字元不會顯示 */
+function isBetweenGridLines(text: Text, view: Window): boolean {
+  const parent = text.parentElement
+  if (!parent || text.data.trim() || !parent.closest(CODE_BLOCK)) return false
+  return /grid|flex/.test(view.getComputedStyle(parent).display)
 }
 
 function elementOf(node: Node): Element {
