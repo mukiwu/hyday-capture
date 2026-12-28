@@ -7,7 +7,7 @@ export function externalUrl(href: string, base: string): string | undefined {
     const target = /^lm?\.facebook\.com$/.test(url.hostname) ? new URL(url.searchParams.get('u') ?? '') : url
     if (!/^https?:$/.test(target.protocol) || /(^|\.)facebook\.com$/i.test(target.hostname)) return undefined
     // 不用 searchParams.delete，它會重新編碼其他參數
-    target.search = target.search.replace(/([?&])fbclid=[^&]*(&|$)/, (_, before, after) => (after ? before : ''))
+    target.search = target.search.slice(1).split('&').filter((param) => !param.startsWith('fbclid=')).join('&')
     return target.href
   } catch {
     return undefined
