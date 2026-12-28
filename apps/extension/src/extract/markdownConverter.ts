@@ -43,7 +43,9 @@ export async function markdownFrom(page: Document, url: string): Promise<string>
  */
 function unwrapLinkedImages(page: Document): void {
   for (const a of page.querySelectorAll('a')) {
-    const onlyImages = a.querySelector('img') && !a.textContent?.trim() && !a.querySelector('video, audio, iframe')
+    // figure 裡的圖說由轉換器放到連結外面，連結最後仍只包著圖片
+    const onlyImages =
+      a.querySelector('img') && !a.querySelector('video, audio, iframe') && (a.closest('figure') || !a.textContent?.trim())
     if (onlyImages) a.replaceWith(...a.childNodes)
   }
 }
