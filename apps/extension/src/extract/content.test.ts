@@ -641,14 +641,20 @@ describe('打包後的 content script', () => {
       expect(await video('blob:https://example.com/1')).toBe('前文')
     })
 
-    it('公式的文字不會變成標籤或連結', async () => {
-      const evil = await select(
-        `<div id="pick"><p>一 <math alttext="<img src=x onerror=run()>"><mi>x</mi></math></p>
-          <p>二 <math><semantics><mi>a</mi><annotation encoding="application/x-tex">a$ [按這裡](javascript:run()) $b \\$5</annotation></semantics></math></p></div>`,
-        all,
-      )
-      expect(evil).not.toContain('<img')
-      expect(evil).toContain('$a\\$ [按這裡](javascript:run()) \\$b \\$5$')
+    it.each([
+      ['a$ [按這裡](javascript:run()) $b', '$a$ [按這裡] (javascript:run()) $b$'],
+      ['x [按這裡](javascript:run())\\', '$x [按這裡] (javascript:run())\\$'],
+      ['&lt;<!-- -->img src=x onerror=run()&gt;', '$\\lt img src=x onerror=run()>$'],
+      ['\\text{if $x&gt;0$} \\$5', '$\\text{if $x>0$} \\$5$'],
+    ])('公式的文字不會變成標籤或連結，一般寫法不變：%s', async (tex, expected) => {
+      const math = `<math><semantics><mi>a</mi><annotation encoding="application/x-tex">${tex}</annotation></semantics></math>`
+      expect(await select(`<div id="pick"><p>一 ${math}</p></div>`, all)).toBe(`一 ${expected}`)
+    })
+
+    it('沒有原始寫法的公式照常轉換，不會變成標籤', async () => {
+      const pick = (math: string) => select(`<div id="pick"><p>一 ${math}</p></div>`, all)
+      expect(await pick('<math alttext="<img src=x onerror=run()>"><mi>x</mi></math>')).not.toContain('<img')
+      expect(await pick('<math><mtext>Cost ($)</mtext><mo>=</mo><mn>5</mn></math>')).not.toContain('backslash')
     })
 
     it('在編輯區選取時保留換行、不存隱藏的內容，編輯區不變動', async () => {
