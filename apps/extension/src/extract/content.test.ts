@@ -181,7 +181,7 @@ describe('打包後的 content script', () => {
 
   it('在 Reel 頁選取影片說明時記作者，選取留言時不記，外部連結還原', async () => {
     const external = `https://l.facebook.com/l.php?u=${encodeURIComponent('https://example.com/a?12345&fbclid=x')}&h=track`
-    const story = json(reelStory({ actors: [{ name: '示範作者' }], message: { text: '示範說明 😀\n第二行' } }))
+    const story = json(reelStory({ actors: [{ name: '示範作者' }], message: { text: '示範說明 😀\n1️⃣ 第二行' } }))
     const pick = (id: string) =>
       extractFromPage(packaged, {
         url: 'https://www.facebook.com/reel/42',

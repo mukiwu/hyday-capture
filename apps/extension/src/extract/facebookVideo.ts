@@ -293,8 +293,9 @@ function videoMetadata(pageUrl: string, targetUrl: string, video: FacebookVideo)
   }
 }
 
-/** 表情符號在頁面上是圖片，選取的文字裡沒有，所以只比對文字與數字 */
-const lettersOf = (text: string | undefined) => (text ?? '').replace(/[^\p{L}\p{N}]/gu, '')
+/** 表情符號（含 1️⃣ 這類數字）在頁面上是圖片，選取的文字裡沒有，所以只比對文字與數字 */
+const lettersOf = (text: string | undefined) =>
+  (text ?? '').replace(/\d\uFE0F?\u20E3/g, '').replace(/[^\p{L}\p{N}]/gu, '')
 
 /** 影片頁也有其他人的留言，選取的文字確定來自影片說明時才算作者寫的 */
 function isFromCaption({ range, text }: Selected, caption: string | undefined): boolean {
