@@ -58,6 +58,17 @@ describe('convertVideoEmbedsToMarkdown', () => {
     )
   })
 
+  it('表格裡的內嵌影片只換成網址，不加換行打斷表格', () => {
+    expect(
+      convertVideoEmbedsToMarkdown('| 影片 | 說明 |\n| --- | --- |\n| ![](https://youtu.be/aR97E7aKEgg) | 示範 |'),
+    ).toBe('| 影片 | 說明 |\n| --- | --- |\n| https://www.youtube.com/watch?v=aR97E7aKEgg | 示範 |')
+  })
+
+  it('不改寫行內程式碼裡的圖片語法範例', () => {
+    const input = '寫法是 `![](https://www.youtube.com/watch?v=aR97E7aKEgg)` 這樣'
+    expect(convertVideoEmbedsToMarkdown(input)).toBe(input)
+  })
+
   it('一般圖片與 YouTube 縮圖維持圖片語法', () => {
     const input = '![圖](https://example.com/a.png)\n![縮圖](https://i.ytimg.com/vi/aR97E7aKEgg/hq720.jpg)'
     expect(convertVideoEmbedsToMarkdown(input)).toBe(input)

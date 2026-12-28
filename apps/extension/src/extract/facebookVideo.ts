@@ -54,8 +54,9 @@ function storyHasVideo(story: JsonObject, videoId: string): boolean {
   )
 }
 
-/** 以先找到的為準，缺少的欄位由後面的資料補上 */
+/** 以先找到的為準，缺少的欄位由後面的資料補上；作者不同代表是別人分享同一支影片，不合併 */
 function mergeVideo(first: FacebookVideo, next: FacebookVideo): FacebookVideo {
+  if (first.author && next.author && first.author !== next.author) return first
   return {
     caption: first.caption ?? next.caption,
     author: first.author ?? next.author,
@@ -116,7 +117,10 @@ export function videoFromScriptJson(json: unknown, videoId: string): FacebookVid
   return video.caption || video.author || video.published ? video : undefined
 }
 
-/** 深度優先找第一個符合的值，用來在 creation_story 這種層數不固定的結構裡挖東西 */
+/**
+ * 深度優先找第一個符合的值，用來在 creation_story 這種層數不固定的結構裡挖東西。
+ * attached_story 是被分享的另一篇貼文，不往裡面找
+ */
 function findValue<T>(root: unknown, pick: (node: JsonObject) => T | undefined): T | undefined {
   const stack: unknown[] = [root]
   while (stack.length > 0) {
@@ -129,7 +133,8 @@ function findValue<T>(root: unknown, pick: (node: JsonObject) => T | undefined):
     if (!record) continue
     const found = pick(record)
     if (found !== undefined) return found
-    stack.push(...Object.values(record).reverse())
+    const { attached_story: _shared, ...own } = record
+    stack.push(...Object.values(own).reverse())
   }
   return undefined
 }

@@ -57,7 +57,8 @@ export function parseYouTubeUrl(input: string): YouTubeVideo | null {
   } else {
     return null
   }
-  if (!id || !VIDEO_ID_RE.test(id)) return null
+  // embed/videoseries 是播放清單的嵌入網址，長度剛好和影片 id 相同
+  if (!id || id === 'videoseries' || !VIDEO_ID_RE.test(id)) return null
 
   const startSeconds =
     parseStartSeconds(parsed.searchParams.get('t')) ??

@@ -90,6 +90,15 @@ describe('videoFromScriptJson', () => {
     expect(videoFromScriptJson([story('42', '說明'), authorOnly], '42')).toEqual(expected)
   })
 
+  it('別人分享同一支影片時，不把分享者的文字當成影片說明', () => {
+    const original = { attachments: [{ media: { id: '42' } }], actors: [{ name: '原作者' }] }
+    const shared = { ...story('42', '分享者的心得'), actors: [{ name: '分享者' }] }
+    expect(videoFromScriptJson([shared, original], '42')).toEqual({ author: '原作者' })
+
+    const attached = { id: '42', owner: { name: '原作者' }, creation_story: { attached_story: story('7', '別篇貼文') } }
+    expect(videoFromScriptJson(attached, '42')).toEqual({ author: '原作者' })
+  })
+
   it('JSON 裡是別支 Reel 時不誤用', () => {
     expect(videoFromScriptJson({ data: story('other', '別人的') }, '42')).toBeUndefined()
   })

@@ -1,13 +1,21 @@
 import type { DefuddleOptions, DefuddleResponse } from 'defuddle/full'
 
+const X_HOST = /(^|\.)(x|twitter)\.com$/i
+
 /**
  * Defuddle 在 X 頁面抓不到貼文時，會把貼文網址送到第三方的 fxtwitter。
  * PRIVACY.md 承諾不傳送資料到第三方，因此直接拒絕；Defuddle 會改用 X 官方的 oEmbed。
+ *
+ * Defuddle 以「網址包含 x.com」認 X，dropbox.com 這類網站也會符合，
+ * 因此 oEmbed 只在真正的 X 頁面放行。
  */
 const fetchWithoutThirdParty: typeof fetch = async (input, init) => {
   const url = new URL(input instanceof Request ? input.url : input, location.href)
-  if (/(^|\.)fxtwitter\.com$/i.test(url.hostname)) {
-    throw new Error('不將貼文網址傳送到第三方服務')
+  if (
+    /(^|\.)fxtwitter\.com$/i.test(url.hostname) ||
+    (url.hostname === 'publish.twitter.com' && !X_HOST.test(location.hostname))
+  ) {
+    throw new Error('不將頁面網址傳送到第三方服務')
   }
   return fetch(input, init)
 }

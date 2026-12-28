@@ -27,6 +27,7 @@ describe('parseYouTubeUrl', () => {
 
   it('拒絕播放清單與非 YouTube URL', () => {
     expect(parseYouTubeUrl('https://www.youtube.com/playlist?list=PL123')).toBeNull()
+    expect(parseYouTubeUrl('https://www.youtube.com/embed/videoseries?list=PL123')).toBeNull()
     expect(parseYouTubeUrl('https://example.com/watch?v=aR97E7aKEgg')).toBeNull()
   })
 })
