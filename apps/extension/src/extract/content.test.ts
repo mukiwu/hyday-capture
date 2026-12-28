@@ -311,11 +311,14 @@ describe('打包後的 content script', () => {
     const paragraph = '<p>這是示範電子報的段落，用來讓擷取器判斷正文範圍，內容足夠長才會被當成文章。</p>'.repeat(6)
     const PAYWALL = `<div class="paywall" data-testid="paywall"><h2>This post is for paid subscribers</h2>
       <a href="/subscribe">Subscribe</a><a href="/signin">Sign in</a></div>`
-    const capture = async (body: string, { after = '', head = '' } = {}) => {
+    const capture = async (
+      body: string,
+      { after = '', head = '', query = '', kind = 'newsletter-post', subtitle = '示範副標題' } = {},
+    ) => {
       const response = await extractFromPage(packaged, {
-        url: 'https://letter.example.com/p/demo',
-        html: `<html><head><title>示範電子報</title><meta name="author" content="示範作者">${head}</head><body>
-          <nav>首頁 封存 關於</nav><article><h1 class="post-title">示範電子報</h1><h3 class="subtitle">示範副標題</h3>
+        url: `https://letter.example.com/p/demo${query}`,
+        html: `<html><head><title>示範電子報</title><meta name="author" content="示範作者"><meta name="description" content="${subtitle}">${head}</head><body>
+          <nav>首頁 封存 關於</nav><article class="${kind} post"><h1 class="post-title">示範電子報</h1><h3 class="subtitle">${subtitle}</h3>
           <div class="available-content"><div class="body markup" dir="auto">${body}</div></div>${after}</article>
           <footer>© 2026 示範電子報 Privacy Terms</footer></body></html>`,
         fetch: async () => new Response(''),
@@ -333,7 +336,79 @@ describe('打包後的 content script', () => {
 
     it('預覽只有一句話時不混入頁首與頁尾', async () => {
       const { contentMarkdown } = await capture('<p>只有一句預覽</p>', { after: PAYWALL })
-      expect(contentMarkdown).toBe('只有一句預覽\n\n> 這是付費文章，內容只到付費牆為止')
+      expect(contentMarkdown).toBe('### 示範副標題\n\n只有一句預覽\n\n> 這是付費文章，內容只到付費牆為止')
+    })
+
+    it('不論預覽多長，都不存付費牆、隱藏的文字與結構化資料裡的全文', async () => {
+      const full = `隱藏的全文${'，付費才看得到'.repeat(300)}`
+      const words = '<p>International subscribers frequently appreciate extraordinarily comprehensive technological documentation.</p>'
+      for (const preview of ['<p>一句</p>', words.repeat(12), paragraph.repeat(6)]) {
+        const { contentMarkdown } = await capture(`${preview}<p style="visibility:hidden">${full}</p><div style="display:none"><p>${full}</p></div>`, {
+          after: `${PAYWALL}<div hidden>${full}</div>`,
+          head: `<script type="application/ld+json">${JSON.stringify({ '@type': 'Article', articleBody: full })}</script>`,
+        })
+        expect(contentMarkdown).not.toMatch(/隱藏的全文|paid subscribers|Subscribe|Privacy/)
+      }
+    })
+
+    it('預覽只有圖片或影片時仍算有預覽', async () => {
+      for (const [html, expected] of [
+        ['<img src="https://cdn.example.com/1.jpg" alt="圖">', '![圖](https://cdn.example.com/1.jpg)'],
+        [`<iframe src="https://www.youtube.com/embed/${VIDEO_ID}"></iframe>`, `https://www.youtube.com/watch?v=${VIDEO_ID}`],
+      ] as const) {
+        const { contentMarkdown } = await capture(html, { after: PAYWALL })
+        expect(contentMarkdown).toBe(`### 示範副標題\n\n${expected}\n\n> 這是付費文章，內容只到付費牆為止`)
+      }
+    })
+
+    it('頁面提供的網址不會變成圖片、程式碼或帶追蹤參數', async () => {
+      const { contentMarkdown } = await capture('', { after: PAYWALL, query: '?utm_source=mail&x=![a](https://evil.example/x.png)' })
+      expect(contentMarkdown).toBe('https://letter.example.com/p/demo\n\n> 這是付費文章，頁面沒有提供預覽內容')
+      for (const player of ['javascript:alert(1)', 'x:a)<img src=x>', 'https://letter.example.com/a)![b](c']) {
+        const data = await capture(paragraph, {
+          head: `<meta name="twitter:player" content="${player.replace(/</g, '&lt;')}">`,
+          kind: 'podcast-post',
+        })
+        expect(data.contentMarkdown).toMatch(/\n\n\[收聽音訊\]\(https:\/\/letter\.example\.com\/[^()<\s]+\)$/)
+      }
+    })
+
+    it('付費牆沒有標記時，以登入後閱讀這一篇的連結判斷', async () => {
+      const custom = `<div><h2>Join today</h2><p>$8.33/month</p>
+        <a href="https://substack.com/sign-in?redirect=%2Fp%2Fdemo&for_pub=demo&isSignInAttempt=true&next=%2Fp%2Fdemo">Sign In</a></div>`
+      const { contentMarkdown } = await capture(paragraph, { after: custom })
+      expect(contentMarkdown).toMatch(/\n\n> 這是付費文章，內容只到付費牆為止$/)
+      expect(contentMarkdown).not.toMatch(/month|Sign In/)
+    })
+
+    it('付費牆前只有訂閱元件時不算有預覽，標題旁的危險內容不存', async () => {
+      const widget = '<div data-component-name="SubscribeWidgetToDOM"><p>Subscribe now</p><form><input></form></div>'
+      expect((await capture(widget, { after: PAYWALL })).contentMarkdown).toBe(
+        'https://letter.example.com/p/demo\n\n> 這是付費文章，頁面沒有提供預覽內容',
+      )
+      const { contentMarkdown } = await capture(
+        '<h2><a href="javascript:run()">第一章</a></h2><iframe srcdoc="<p>x</p>"></iframe>',
+        { after: PAYWALL },
+      )
+      expect(contentMarkdown).toBe('### 示範副標題\n\n## 第一章\n\n> 這是付費文章，內容只到付費牆為止')
+    })
+
+    it('沒有副標題、頁面說明是正文開頭時不重複存', async () => {
+      const { contentMarkdown } = await capture('<p>只有一句預覽，後面還有字</p>', { after: PAYWALL, subtitle: '只有一句預覽…' })
+      expect(contentMarkdown).toBe('只有一句預覽，後面還有字\n\n> 這是付費文章，內容只到付費牆為止')
+    })
+
+    it('免費文章有朗讀播放器時不當成 Podcast', async () => {
+      const audio = '<audio data-testid="audio-element"></audio>'
+      expect((await capture(audio + paragraph.repeat(3))).contentMarkdown).not.toContain('收聽音訊')
+    })
+
+    it('預覽只有標題時仍算有預覽，副標題的特殊字元照原文顯示', async () => {
+      const { contentMarkdown } = await capture('<h2>第一章</h2>', {
+        after: PAYWALL,
+        subtitle: '副標題 ![x](https://evil.example/x.png)\n&lt;b&gt;',
+      })
+      expect(contentMarkdown).toMatch(/^### 副標題 !\\\[x\\\]\(.*\n\n## 第一章\n\n> 這是付費文章，內容只到付費牆為止$/)
     })
 
     it('沒有預覽時只留連結與說明，標題與作者照常保留', async () => {
@@ -345,10 +420,21 @@ describe('打包後的 content script', () => {
       })
     })
 
+    it('Podcast 的說明很短時不混入留言，付費時連結與註明都有', async () => {
+      const comments = `<div class="comments">${'<p>讀者的留言，內容比節目說明還要長很多。</p>'.repeat(10)}</div>`
+      const kind = 'podcast-post'
+      const free = await capture('<p>本集說明</p>', { after: comments, kind })
+      expect(free.contentMarkdown).toBe(
+        '### 示範副標題\n\n本集說明\n\n[收聽音訊](https://letter.example.com/p/demo)',
+      )
+      const paid = await capture('<p>本集說明</p>', { after: PAYWALL + comments, kind })
+      expect(paid.contentMarkdown).toBe(`${free.contentMarkdown}\n\n> 這是付費文章，內容只到付費牆為止`)
+    })
+
     it('Podcast 補上音訊頁面連結', async () => {
       const { contentMarkdown } = await capture(paragraph, {
         head: '<meta name="twitter:player" content="https://letter.example.com/embed/podcast/demo?autoplay=1">',
-        after: '<audio data-testid="audio-element" src="https://api.example.com/audio/demo/src"></audio>',
+        kind: 'podcast-post',
       })
       expect(contentMarkdown).toMatch(/\n\n\[收聽音訊\]\(https:\/\/letter\.example\.com\/embed\/podcast\/demo\)$/)
     })
@@ -362,16 +448,25 @@ describe('打包後的 content script', () => {
   describe('擷取選取內容', () => {
     const select = async (body: string, pick: (window: Window) => void, url = 'https://example.com/blog/post') => {
       let after = ''
+      let before = ''
+      let selected = ''
       const response = await extractFromPage(packaged, {
         url,
         html: `<html><head><title>示範文章</title></head><body>${body}</body></html>`,
         fetch: async () => new Response(''),
         message: { type: 'HYDAY_EXTRACT_SELECTION' },
-        prepare: (window) => pick(window),
-        inspect: (window) => (after = window.document.body.innerHTML),
+        prepare: (window) => {
+          pick(window)
+          before = window.getSelection()!.toString()
+        },
+        inspect: (window) => {
+          after = window.document.body.innerHTML
+          selected = window.getSelection()!.toString()
+        },
       })
       if (!response.ok) throw new Error(response.error)
       expect(after).toBe(body)
+      expect(selected).toBe(before)
       return response.data.contentMarkdown
     }
     const all = (window: Window) =>
@@ -427,6 +522,82 @@ describe('打包後的 content script', () => {
     it('保留換行的貼文維持分段', async () => {
       const markdown = await select('<div id="pick" style="white-space: pre-wrap;">第一段\n\n第二段</div>', all)
       expect(markdown).toBe('第一段\n\n第二段')
+    })
+
+    it('開頭的一級標題保留，標題旁只有圖示的錨點不影響分段', async () => {
+      const markdown = await select(
+        '<div id="pick"><h1>章節</h1><p>內文</p><h2>安裝<a href="#install"><svg><title>連結</title></svg></a></h2><p>第一段</p></div>',
+        all,
+      )
+      expect(markdown).toBe('# 章節\n\n內文\n\n## 安裝\n\n第一段')
+    })
+
+    it('每行一個區塊元素的程式碼保留換行、空行與縮排', async () => {
+      const block = 'style="display: block;"'
+      for (const code of [
+        `<span ${block}>npm install</span><span ${block}></span><span ${block}>  npm start</span>`,
+        `<span ${block}>npm install<br></span><span ${block}><br></span><span ${block}>  npm start<br></span>`,
+        '<span>npm install</span>\n\n<span>  npm start</span>',
+      ]) {
+        const html = `<div id="pick" style="white-space: pre-wrap;"><pre class="language-sh"><code>${code}</code></pre></div>`
+        expect(await select(html, all)).toBe('```sh\nnpm install\n\n  npm start\n```')
+      }
+    })
+
+    it('只選取強調或連結本身的文字時保留格式，從清單中間選取時保留編號', async () => {
+      expect(await select('<p>前 <a href="/docs"><strong id="pick">文件</strong></a> 後</p>', all)).toBe(
+        '[**文件**](https://example.com/docs)',
+      )
+      const markdown = await select('<ol><li>一</li><li>二</li><li>三</li></ol>', (window) => {
+        const items = window.document.querySelectorAll('li')
+        const range = window.document.createRange()
+        range.setStart(items[1]!.firstChild!, 0)
+        range.setEnd(items[2]!.firstChild!, 1)
+        window.getSelection()!.addRange(range)
+      })
+      expect(markdown).toBe('2. 二\n3. 三')
+    })
+
+    it('收合的區塊與下拉選單的選項不存', async () => {
+      const markdown = await select(
+        '<div id="pick"><p>看得到</p><details><summary>標題</summary>收合的文字</details><select><option>選項</option></select></div>',
+        all,
+      )
+      expect(markdown).toBe('看得到\n\n標題')
+    })
+
+    it('頁面的 HTML 不會變成筆記裡可執行的標籤或危險的網址', async () => {
+      const markdown = await select(
+        '<div id="pick"><table><tbody><tr><td colspan="2">&lt;img src=x onerror=run()&gt;</td></tr></tbody></table>' +
+          '<iframe src="javascript:run()"></iframe><iframe src="https://ads.example/x?id=1"></iframe>' +
+          '<img src="https://example.com/a.png" alt="圖](x) [y"></div>',
+        all,
+      )
+      expect(markdown).toContain('&#60;img src=x onerror=run()>')
+      expect(markdown).not.toMatch(/<img|<iframe|javascript:/)
+      expect(markdown).toContain('![圖 (x) y](https://example.com/a.png)')
+    })
+
+    it('危險的連結只留文字，小圖示存成說明，標題與作者沿用整頁的結果', async () => {
+      const response = await extractFromPage(packaged, {
+        url: 'https://example.com/blog/post',
+        html: `<html><head><title>示範文章</title><meta name="author" content="示範作者"></head>
+          <body><p id="pick"><a href="javascript:run()">按這裡</a> <img id="icon" src="/e.png" alt="😀"></p></body></html>`,
+        fetch: async () => new Response(''),
+        message: { type: 'HYDAY_EXTRACT_SELECTION' },
+        prepare: (window) => {
+          window.document.getElementById('icon')!.getBoundingClientRect = () => ({ width: 20, height: 20 }) as never
+          all(window)
+        },
+      })
+      expect(response).toMatchObject({
+        ok: true,
+        data: { contentMarkdown: '按這裡 😀', title: '示範文章', author: '示範作者', url: 'https://example.com/blog/post' },
+      })
+    })
+
+    it('以換行標籤分段的內容，擷取後仍可再次擷取', async () => {
+      expect(await select('<div id="pick">第一段<br><br>第二段</div>', all)).toBe('第一段\n\n第二段')
     })
 
     it('只選取圖片也能擷取', async () => {
