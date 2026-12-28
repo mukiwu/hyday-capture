@@ -294,6 +294,23 @@ describe('打包後的 content script', () => {
       expect(changes).toEqual([])
     })
 
+    it('已發佈的 Medium 文章由專用擷取器處理，頁面上的文字不消失', async () => {
+      const removed: string[] = []
+      const response = await extractFromPage(packaged, {
+        url: 'https://medium.com/@demo/post-1',
+        html: `<html><head><title>網頁標題 | Medium</title><meta property="og:site_name" content="Medium"></head><body>
+          <article><h1 data-testid="storyTitle">文章標題</h1><a data-testid="authorName">示範作者</a><p>Listen</p>${paragraph}</article></body></html>`,
+        fetch: async () => new Response(''),
+        prepare: (window) =>
+          new window.MutationObserver((records) => {
+            for (const { removedNodes } of records) for (const node of removedNodes) removed.push(node.textContent ?? '')
+          }).observe(window.document.body, { subtree: true, childList: true }),
+      })
+      expect(response).toMatchObject({ ok: true, data: { title: '文章標題', author: '示範作者' } })
+      expect(JSON.stringify(response)).not.toContain('Listen')
+      expect(removed).toEqual([])
+    })
+
     it('唯讀的 role=textbox 不是編輯器，分段照常', async () => {
       const response = await extractFromPage(packaged, {
         url: 'https://example.com/post',

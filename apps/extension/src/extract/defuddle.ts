@@ -1,5 +1,4 @@
 import type { DefuddleOptions, DefuddleResponse } from 'defuddle/full'
-import { containsEditable, isEditable } from './editable'
 import { loadMarkdownConverter } from './markdownConverter'
 import { withoutCollectionEmbeds } from './youtubeCollection'
 
@@ -24,33 +23,6 @@ const fetchFor = (pageUrl: string): typeof fetch => async (input, init) => {
 }
 
 /**
- * Defuddle 在複製頁面之前會先改寫原頁面的圖片，改到編輯器時會觸發自動儲存。
- * 屬性改名只對保留大小寫的解析器有用，在瀏覽器裡沒有作用，直接略過；
- * 以 noscript 的內容替換佔位圖則避開可以編輯的內容。
- *
- * Medium 的專用擷取器會直接刪除原頁面文章裡的介面文字，而且不還原。文章正在編輯時
- * 略過專用擷取器，改用在複製頁面上清理的一般抽取
- */
-function keepPageIntact(defuddle: object, document: Document, pageUrl: string): void {
-  type Queryable = { querySelectorAll(selector: string): Iterable<Element> }
-  type Internals = { _resolveNoscriptImages(body: Queryable): void; _inExtractorPipelineRun: boolean }
-  // full 入口外面多包了一層，負責讀頁面的是裡面那個
-  const internals = (defuddle as { defuddle: Internals }).defuddle
-  if (new URL(pageUrl).hostname.includes('medium.com')) {
-    internals._inExtractorPipelineRun = Array.from(document.querySelectorAll('article')).some(containsEditable)
-  }
-  const resolveNoscriptImages = internals._resolveNoscriptImages
-  Object.assign(internals, {
-    _normalizeAttributes() {},
-    _resolveNoscriptImages(body: Queryable) {
-      resolveNoscriptImages.call(internals, {
-        querySelectorAll: (selector) => Array.from(body.querySelectorAll(selector)).filter((el) => !isEditable(el)),
-      })
-    },
-  })
-}
-
-/**
  * 以 Defuddle 抽取頁面的唯一入口，以動態 import 延後載入。
  *
  * 必須是 `defuddle/full`：markdown 轉換器（內部走 turndown）只打包在 full 入口，
@@ -67,7 +39,6 @@ export async function parseWithDefuddle(
 ): Promise<DefuddleResponse> {
   const { default: Defuddle } = await import('defuddle/full')
   const defuddle = new Defuddle(document, { ...options, fetch: fetchFor(options.url) })
-  keepPageIntact(defuddle, document, options.url)
   const result = await defuddle.parseAsync()
   // 不用 markdown: true 一次轉完：清單的嵌入要在還是 HTML 時移除，轉換器與 Defuddle 內部的是同一個
   const toMarkdown = await loadMarkdownConverter()

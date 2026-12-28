@@ -161,6 +161,15 @@ describe('assetFileName', () => {
 describe('unwrapLinkedImages', () => {
   // 2026-07-26 踩過：FB／X 的圖片外面包一層照片檢視頁的連結，Hyday 讀進去會變成
   // p > a > img，而 img 在 Plate 是 block 元素、塞在 inline 連結裡渲染不出來，畫面空白
+  it('圖片說明含中括號時也拆開', () => {
+    expect(unwrapLinkedImages('[![圖 \\[1\\]](a.jpg)](https://example.com/full.jpg)')).toBe('![圖 \\[1\\]](a.jpg)')
+  })
+
+  it('連結裡有很多圖片與文字時原樣保留，不會卡住', () => {
+    const md = `[${'![](a.jpg) '.repeat(200)}說明](https://example.com/)`
+    expect(unwrapLinkedImages(md)).toBe(md)
+  })
+
   it('圖片外層只有連結時把連結拆掉', () => {
     const md = '[![圖片](https://cdn.e.com/a.jpg)](https://www.facebook.com/photo/?fbid=123)'
     expect(unwrapLinkedImages(md)).toBe('![圖片](https://cdn.e.com/a.jpg)')
