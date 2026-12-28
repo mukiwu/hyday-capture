@@ -186,7 +186,7 @@ describe('打包後的 content script', () => {
   const facebookFeed = (first: string, second: string) =>
     [first, second]
       .map(
-        (name) => `<div role="article"><h3><a href="/${name}">${name}</a></h3>
+        (name) => `<div role="article"><div data-ad-rendering-role="profile_name"><h3><a href="/${name}">${name}</a></h3></div>
           <a href="https://www.facebook.com/${name}/posts/pfbid${name}">1 小時</a>
           <div data-ad-rendering-role="story_message"><div dir="auto" id="${name}">${name} 的內文</div></div></div>`,
       )

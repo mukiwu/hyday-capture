@@ -35,7 +35,8 @@ let html: string
 let redirect: string | undefined
 let files: Map<string, string>
 const FACEBOOK_PAGE = 'https://www.facebook.com/demo.page'
-const facebookHtml = `<html><body><div role="main"><div role="article"><h3><a href="/demo.page">示範作者</a></h3>
+const facebookHtml = `<html><body><div role="main"><div role="article"><div data-ad-rendering-role="profile_name"><h3><a href="/demo.page">示範作者</a></h3></div>
+  <a href="/demo.page/posts/pfbidDemo">1 小時</a>
   <div data-ad-rendering-role="story_message"><div dir="auto">示範貼文</div></div></div></div></body></html>`
 
 let fetched: string[]

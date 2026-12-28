@@ -295,13 +295,13 @@ async function extractSelectors(message: Record<string, unknown>): Promise<Selec
   return { selectors, selectorsHtml }
 }
 
-async function selectionMetadata(selected: Node | null): Promise<ExtractedPageMetadata> {
+async function selectionMetadata(selected: Range, text: string): Promise<ExtractedPageMetadata> {
   if (!parseFacebookVideoUrl(location.href) && isFacebookPostPage(location.href)) {
     // 作者與來源以選取位置所在的貼文為準，不是畫面中央那一篇；選取不在貼文內時只記頁面本身
     return {
       url: location.href,
       title: document.title,
-      ...(await readSelectedPost(selected, location.href)),
+      ...(await readSelectedPost(selected, text, location.href)),
       domain: location.hostname,
     }
   }
@@ -317,10 +317,10 @@ async function selectionMetadata(selected: Node | null): Promise<ExtractedPageMe
 async function extractSelection(): Promise<ExtractedContent> {
   const selection = window.getSelection()
   const text = selection?.toString().trim() ?? ''
-  if (!text) {
+  if (!selection || !text) {
     throw new Error('沒有選取任何內容，請先選取一段文字再擷取')
   }
-  return buildSelectionExtractedContent(text, await selectionMetadata(selection?.anchorNode ?? null))
+  return buildSelectionExtractedContent(text, await selectionMetadata(selection.getRangeAt(0), text))
 }
 
 /**
