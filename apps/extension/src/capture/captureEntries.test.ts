@@ -74,6 +74,7 @@ function installChrome(activeUrl: string): void {
   // 沒有 tabs 權限，沒有存取權的分頁只看得到編號
   const visibleUrl = (id: number) => (restricted === 'noAccess' ? undefined : tabs.get(id))
   const injected = new Set<number>()
+  let loaded: ((id: number, info: object, tab: object) => void) | undefined
   const event = (key?: 'menu' | 'command') => ({
     addListener: (fn: Listener) => key && (on[key] = fn),
     removeListener: () => {},
@@ -104,12 +105,17 @@ function installChrome(activeUrl: string): void {
       query: async () => [{ id: 1, url: visibleUrl(1) }],
       create: async ({ url }: { url: string }) => {
         openedTabs.push(url)
-        tabs.set(2, redirect ?? url)
+        // 剛開啟時停在空白頁，狀態也是 complete
+        tabs.set(2, 'about:blank')
+        setTimeout(() => {
+          tabs.set(2, redirect ?? url)
+          loaded?.(2, { status: 'complete' }, { status: 'complete', url: visibleUrl(2) })
+        })
         return { id: 2 }
       },
       get: async (id: number) => ({ status: 'complete', url: visibleUrl(id) }),
       remove: async () => {},
-      onUpdated: event(),
+      onUpdated: { addListener: (fn: typeof loaded) => (loaded = fn), removeListener: () => (loaded = undefined) },
       // 頁面上平常沒有擷取程式，注入之後才收得到訊息
       sendMessage: async (id: number, message: never) => {
         if (!injected.has(id)) throw new Error('Could not establish connection. Receiving end does not exist.')
