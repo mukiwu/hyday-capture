@@ -17,10 +17,12 @@ const MARK = 'data-hyday-selection'
 /** 小於這個寬度的是表情與圖示，存文字說明就好 */
 const MAX_ICON_WIDTH = 50
 const KEPT_ATTRIBUTES = new Set([
-  'href', 'src', 'alt', 'colspan', 'rowspan', 'start', 'controls',
+  'alt', 'colspan', 'rowspan', 'start', 'controls',
   // 數學式的原始寫法
   'alttext', 'encoding', 'display',
 ])
+/** 網址只留在前面檢查過協定的元素上，轉換器會處理任何元素的 src */
+const CHECKED_URLS = 'a[href], img[src], source[src], iframe[src], video[src], audio[src]'
 /** 只選到內部時，要連外層一起帶上，才看得出是清單、表格或強調的文字 */
 const WRAPPERS = 'ul, ol, table, thead, tbody, tr, a, strong, b, em, i, code, del, s'
 /** 沒有對應的 Markdown，或是使用者看不到的內容 */
@@ -235,7 +237,7 @@ function tidy(doc: Document, pageUrl: string, preserveNewlines: boolean): void {
   // 先處理 source，影片才知道還有沒有可用的來源
   for (const media of [...doc.querySelectorAll('source'), ...doc.querySelectorAll('iframe, video, audio')]) {
     const url = webUrl(media.getAttribute('src') ?? media.getAttribute('data-src'), pageUrl)
-    if (url) media.setAttribute('src', url)
+    if (url) media.setAttribute('src', media.tagName === 'IFRAME' ? url.replace(/[()[\]]/g, percentEncode) : url)
     else media.removeAttribute('src')
     if (/^(VIDEO|AUDIO|SOURCE)$/.test(media.tagName) && !url && !media.querySelector('source')) media.remove()
     if (media.tagName !== 'IFRAME' || (url && EMBED_HOST.test(new URL(url).hostname))) continue
@@ -290,7 +292,7 @@ function tidy(doc: Document, pageUrl: string, preserveNewlines: boolean): void {
       // 其他 class 會讓轉換器把程式碼當成公式
       const language = name === 'class' && el.tagName === 'CODE' ? el.className.match(/\blang(uage)?-\S+/)?.[0] : undefined
       if (language) el.className = language
-      else if (!KEPT_ATTRIBUTES.has(name)) el.removeAttribute(name)
+      else if (!KEPT_ATTRIBUTES.has(name) && !(/^(href|src)$/.test(name) && el.matches(CHECKED_URLS))) el.removeAttribute(name)
     }
   }
 }

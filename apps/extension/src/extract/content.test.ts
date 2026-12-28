@@ -670,6 +670,35 @@ describe('打包後的 content script', () => {
       expect(markdown).not.toMatch(/svg|javascript|run\(/)
     })
 
+    /** 測試環境不排版，內嵌內容要另外指定寬度才算看得見 */
+    const allWithFrames = (window: Window) => {
+      for (const frame of (window.document as unknown as Document).querySelectorAll('iframe')) {
+        frame.getBoundingClientRect = () => ({ width: 600, height: 300 }) as DOMRect
+      }
+      all(window)
+    }
+
+    it.each([
+      ['段落', '<p src="x.com/a) &lt;img src=x onerror=run()&gt; (/status/1">字</p>'],
+      ['行內程式碼', '<p>字<code src="x.com/">&lt;img src=x onerror=run()&gt;</code></p>'],
+      ['內嵌貼文', '<p>字</p><iframe src="https://x.com/a)[按](javascript:run()/status/1"></iframe>'],
+    ])('帶有特殊網址的%s不會變成標籤或危險連結', async (_name, html) => {
+      const markdown = await select(`<div id="pick">${html.replaceAll('&gt;', '>').replace(/src="[^"]*"/, (src) => src.replaceAll('&lt;', '<'))}</div>`, allWithFrames)
+      expect(markdown).toContain('字')
+      expect(markdown.replace(/`[^`]*`/g, '')).not.toMatch(/<img|\]\(javascript/)
+    })
+
+    it('一般圖片、連結、信箱、影片與內嵌內容的網址照常保留', async () => {
+      const markdown = await select(
+        '<div id="pick"><p><img src="/a.png" alt="圖"> <a href="b.html">文件</a> <a href="mailto:a@example.com">信箱</a></p>' +
+          '<video controls="" src="/c.webm"></video><iframe src="https://www.youtube.com/embed/aaaaaaaaaaa"></iframe></div>',
+        allWithFrames,
+      )
+      expect(markdown).toContain('![圖](https://example.com/a.png) [文件](https://example.com/blog/b.html) [信箱](mailto:a@example.com)')
+      expect(markdown).toContain('src="https://example.com/c.webm"')
+      expect(markdown).toContain('https://www.youtube.com/watch?v=aaaaaaaaaaa')
+    })
+
     it('相對網址以頁面指定的 base 為準', async () => {
       const response = await extractFromPage(packaged, {
         url: 'https://example.com/blog/post',
