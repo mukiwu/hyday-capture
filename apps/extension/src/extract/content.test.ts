@@ -670,6 +670,13 @@ describe('打包後的 content script', () => {
       expect(markdown).not.toMatch(/svg|javascript|run\(/)
     })
 
+    it('每行是 grid 項目的程式碼，行與行之間不多出空行', async () => {
+      const line = (text: string) => `<span data-line="" style="display: block;">${text}</span>`
+      expect(
+        await select(`<pre id="pick"><code style="display: grid;">${line('a {')}\n${line(' ')}\n${line('}')}</code></pre>`, all),
+      ).toBe('```\na {\n \n}\n```')
+    })
+
     it('行內程式碼不會因為 class 而當成公式', async () => {
       expect(await select('<p id="pick">用 <code class="math">&lt;img src=x&gt;</code></p>', all)).toBe('用 `<img src=x>`')
     })
