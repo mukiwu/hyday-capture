@@ -27,4 +27,6 @@ export type ExtractedContent = {
    * 逐字稿本身不落地，引擎只從中抽章節大綱，見 youtubeChapterOutline
    */
   transcriptMarkdown?: string
+  /** 擷取完成時要在結果畫面告訴使用者的事，不寫進筆記 */
+  notice?: string
 }

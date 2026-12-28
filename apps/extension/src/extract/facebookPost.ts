@@ -1,0 +1,402 @@
+/**
+ * Facebook 貼文（單篇、動態牆、粉絲專頁、社團）的擷取路徑。
+ *
+ * 一頁同時有多篇貼文與留言，存錯篇或記錯作者比存不到更糟，所以整頁擷取只接受
+ * 確定讀得懂的貼文：一個標頭、時間連結、一段內文。分享貼文與沒有文字的貼文一律不存，
+ * 由使用者改用選取內容（2026-12-28 決定）。留言不存
+ */
+import { applyParagraphBreaks } from '@hyday-capture/organize-engine'
+import { hardenParagraphs } from './hardenParagraphs'
+import { parseFacebookVideoUrl } from './facebookVideo'
+import { loadMarkdownConverter } from './markdownConverter'
+import type { Source } from './source'
+
+/** 含 zh-tw 這類語系子網域，不含 developers 等其他服務 */
+const HOST = /^((www|web|m|[a-z]{2}-[a-z]{2})\.)?facebook\.com$/i
+/** 文章型或工具型的分區，沒有貼文，照一般網頁擷取 */
+const NON_POST_SECTIONS = new Set(['help', 'privacy', 'policies', 'legal', 'business', 'marketplace', 'events'])
+const ARTICLE = '[role="article"]'
+/** Facebook 的內部標記，可能隨改版消失，讀不到時不存 */
+const MESSAGE = '[data-ad-rendering-role="story_message"], [data-ad-preview="message"]'
+const AUTHOR = '[data-ad-rendering-role="profile_name"]'
+const GROUP_PATH = /^\/groups\/[^/]+\/?$/
+const GROUP_MEMBER_PATH = /^\/groups\/[^/]+\/user\//
+const SEE_MORE = /^(查看更多|顯示更多|展开|See more|もっと見る|더 보기)$/i
+const EXPAND_TIMEOUT_MS = 1_500
+/** 原始寬度小於這個值的是頭像與表情 */
+const MIN_IMAGE_WIDTH = 200
+/** 顯示寬度小於這個值的是頭像或沒有顯示的圖片，即使原圖很大 */
+const MIN_DISPLAY_WIDTH = 100
+const TITLE_MAX = 60
+
+export type FacebookPost = {
+  url: string
+  title: string
+  author?: string
+  contentMarkdown: string
+  /** 擷取結果要告訴使用者的事，例如從多篇貼文中選了哪一篇 */
+  notice?: string
+}
+
+export function isFacebookPostPage(url: string): boolean {
+  const { hostname, pathname } = new URL(url)
+  return HOST.test(hostname) && !NON_POST_SECTIONS.has(pathname.split('/')[1] ?? '')
+}
+
+type Permalink = { id: string; url: string }
+
+/** 單篇貼文的網址去掉追蹤參數；不是指向單篇貼文的連結回 undefined */
+function permalink(href: string): Permalink | undefined {
+  if (!URL.canParse(href)) return undefined
+  const url = new URL(href)
+  if (!HOST.test(url.hostname)) return undefined
+  const path = url.pathname.replace(/\/+$/, '')
+  const id = /\/(?:posts|permalink)\/(?:[^/]+\/)?([^/]+)$/.exec(path)?.[1]
+  if (id) return { id, url: `https://www.facebook.com${path}` }
+  const story = url.searchParams.get('story_fbid')
+  const owner = url.searchParams.get('id')
+  if (/^\/(permalink|story)\.php$/.test(path) && story && owner) {
+    return { id: story, url: `https://www.facebook.com/permalink.php?story_fbid=${story}&id=${owner}` }
+  }
+  // 單篇社團貼文的時間連結把貼文編號放在參數裡
+  const groupPost = url.searchParams.get('multi_permalinks')
+  if (GROUP_PATH.test(path) && groupPost && /^\d+$/.test(groupPost)) {
+    return { id: groupPost, url: `https://www.facebook.com${path}/posts/${groupPost}` }
+  }
+  return undefined
+}
+
+function ownedBy(article: Element) {
+  return (el: Element) => el.closest(ARTICLE) === article
+}
+
+function isAfter(el: Element, reference: Element): boolean {
+  return Boolean(reference.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)
+}
+
+/** 標頭的名稱區塊。分享貼文有兩個，第一個是分享者，第二個是原作者；留言沒有 */
+function nameBlocks(article: Element): Element[] {
+  return Array.from(article.querySelectorAll(AUTHOR)).filter(ownedBy(article))
+}
+
+/** 最外層的內文區塊。分享貼文可能有兩個 */
+function messagesIn(article: Element): HTMLElement[] {
+  const marked = Array.from(article.querySelectorAll<HTMLElement>(MESSAGE)).filter(ownedBy(article))
+  return marked.filter((el) => !marked.some((other) => other !== el && other.contains(el)))
+}
+
+/** 還沒載入網址的連結沒有 href 或是 `#`，解析後會變成目前網址，不能拿來比對 */
+function loadedHref(a: HTMLAnchorElement): string | undefined {
+  const raw = a.getAttribute('href')
+  return raw && !raw.startsWith('#') ? a.href : undefined
+}
+
+function pathOf(a: HTMLAnchorElement | null | undefined): string {
+  const href = a && loadedHref(a)
+  return href && URL.canParse(href) ? new URL(href).pathname : ''
+}
+
+/**
+ * 貼文自己的時間連結，指向哪一篇只由它決定。
+ *
+ * 它是名稱之後的第一個內容連結，在內文與原作者之前（2026-12-28 實測，含分享貼文）。
+ * 第一個就是答案：網址還沒載入、或指向影片與照片時不再往後找。
+ * 內文與原作者都沒有時無法判斷標頭到哪裡結束，不猜測
+ */
+function timeLink(article: Element): HTMLAnchorElement | undefined {
+  const own = ownedBy(article)
+  const [name, original] = nameBlocks(article)
+  const ends = [original, messagesIn(article)[0]].filter((el) => el !== undefined)
+  if (!name || ends.length === 0) return undefined
+  return Array.from(article.querySelectorAll('a')).find((a) => {
+    if (!own(a) || name.contains(a) || !isAfter(a, name)) return false
+    if (ends.some((end) => end.contains(a) || isAfter(a, end))) return false
+    const href = loadedHref(a)
+    return !href || /\/photos?(\/|$|\.php)/.test(new URL(href).pathname) ||
+      Boolean(permalink(href) ?? parseFacebookVideoUrl(href))
+  })
+}
+
+function permalinkOf(article: Element): Permalink | undefined {
+  const link = timeLink(article)
+  return permalink((link && loadedHref(link)) ?? '')
+}
+
+/** 貼文附的影片。內文裡提到的其他影片連結不算 */
+function videoIn(article: Element): string | undefined {
+  return Array.from(article.querySelectorAll<HTMLAnchorElement>('a[href]'))
+    .filter((a) => ownedBy(article)(a) && !a.closest(MESSAGE))
+    .map((a) => parseFacebookVideoUrl(a.href)?.url)
+    .find(Boolean)
+}
+
+/** 彈出視窗擋住頁面時只在裡面找，內容還沒載入也不退回背景的貼文；後開的在後面，疊在最上層 */
+function openModal(document: Document): Element | undefined {
+  return Array.from(document.querySelectorAll('[role="dialog"][aria-modal="true"]')).pop()
+}
+
+/** 最外層的 article 才是貼文，包在裡面的是留言 */
+function postsIn(scope: Element): HTMLElement[] {
+  return Array.from(scope.querySelectorAll<HTMLElement>(ARTICLE)).filter(
+    (el) => !el.parentElement?.closest(ARTICLE) && el.textContent?.trim(),
+  )
+}
+
+function distanceFromCenter(el: Element, center: number): number {
+  const { top, bottom } = el.getBoundingClientRect()
+  return top <= center && bottom >= center ? 0 : Math.min(Math.abs(top - center), Math.abs(bottom - center))
+}
+
+function closestToCenter(posts: HTMLElement[], document: Document): HTMLElement | undefined {
+  const center = (document.defaultView?.innerHeight ?? 0) / 2
+  return posts.sort((a, b) => distanceFromCenter(a, center) - distanceFromCenter(b, center))[0]
+}
+
+/** 只點內文裡的查看更多；點擊只展開文字，不會送出任何內容。回傳內文是否已完整展開 */
+async function expand(article: HTMLElement): Promise<boolean> {
+  const collapsed = () =>
+    messagesIn(article)
+      .flatMap((message) => Array.from(message.querySelectorAll<HTMLElement>('[role="button"]')))
+      .filter((button) => SEE_MORE.test(button.textContent?.trim() ?? ''))
+  for (const button of collapsed()) button.click()
+  const deadline = Date.now() + EXPAND_TIMEOUT_MS
+  while (collapsed().length > 0 && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  }
+  return collapsed().length === 0
+}
+
+/** 外部連結包在 l.facebook.com 或 lm.facebook.com 的轉址裡，還原成原網址；站內連結回 undefined */
+function externalUrl(href: string, base: string): string | undefined {
+  try {
+    const url = new URL(href, base)
+    const target = /^lm?\.facebook\.com$/.test(url.hostname) ? new URL(url.searchParams.get('u') ?? '') : url
+    if (!/^https?:$/.test(target.protocol) || /(^|\.)facebook\.com$/i.test(target.hostname)) return undefined
+    target.searchParams.delete('fbclid')
+    return target.href
+  } catch {
+    return undefined
+  }
+}
+
+/** 整理成可以轉 Markdown 的 HTML：表情圖換回文字、拿掉按鈕、連結去掉轉址 */
+function messageHtml(message: HTMLElement, base: string): string {
+  const clone = message.cloneNode(true) as HTMLElement
+  for (const img of clone.querySelectorAll('img')) img.replaceWith(img.alt)
+  tidyControls(clone, base)
+  return clone.innerHTML
+}
+
+/** 拿掉按鈕，外部連結還原成原網址，站內連結只留文字 */
+function tidyControls(content: Element, base: string): void {
+  for (const button of content.querySelectorAll('[role="button"]')) button.remove()
+  for (const a of content.querySelectorAll('a')) {
+    const url = externalUrl(a.getAttribute('href') ?? '', base)
+    if (url) a.setAttribute('href', url)
+    else a.replaceWith(...a.childNodes)
+  }
+}
+
+/**
+ * 貼文的作者。單篇社團貼文的名稱區塊是社團，作者是它與時間之間的成員連結；
+ * 匿名發文沒有成員連結，不把社團名稱當成作者（2026-12-28 實測）
+ */
+function postAuthor(article: Element): Element | undefined {
+  const [block] = nameBlocks(article)
+  const name = block?.querySelector('a')
+  const isGroup = GROUP_PATH.test(pathOf(name))
+  if (!block || !isGroup) return block
+  const time = timeLink(article)
+  return Array.from(article.querySelectorAll('a')).find(
+    (a) =>
+      ownedBy(article)(a) &&
+      isAfter(a, block) &&
+      !block.contains(a) &&
+      time !== undefined &&
+      isAfter(time, a) &&
+      GROUP_MEMBER_PATH.test(pathOf(a)) &&
+      a.textContent?.trim(),
+  )
+}
+
+function nameIn(author: Element | undefined): string | undefined {
+  return (author?.querySelector('a') ?? author)?.textContent?.trim() || undefined
+}
+
+function titleFrom(markdown: string, author: string | undefined): string {
+  const firstLine = markdown.split('\n').find((line) => line.trim())
+  const plain = firstLine
+    ?.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\\(?=[^\w\s])/g, '')
+    .replace(/[*_]{2}/g, '')
+    .trim()
+  if (plain) {
+    const chars = Array.from(plain)
+    return chars.length > TITLE_MAX ? chars.slice(0, TITLE_MAX).join('') + '…' : plain
+  }
+  return author ? `${author} 的貼文` : 'Facebook 貼文'
+}
+
+/** 只留下辨識頁面需要的參數 */
+function withoutTracking(pageUrl: string): string {
+  const url = new URL(pageUrl)
+  for (const key of Array.from(url.searchParams.keys())) {
+    if (!/^(id|fbid|story_fbid|v|set|multi_permalinks)$/.test(key)) url.searchParams.delete(key)
+  }
+  url.hash = ''
+  return url.href
+}
+
+function profileUrl(author: Element | undefined): string | undefined {
+  const link = author?.closest('a') ?? author?.querySelector('a')
+  const href = link && loadedHref(link)
+  if (!href) return undefined
+  const { pathname, searchParams } = new URL(href)
+  const id = pathname === '/profile.php' ? searchParams.get('id') : null
+  return `https://www.facebook.com${pathname}${id ? `?id=${id}` : ''}`
+}
+
+async function messageMarkdown(message: HTMLElement, pageUrl: string): Promise<string> {
+  const toMarkdown = await loadMarkdownConverter()
+  const restore = hardenParagraphs(message.ownerDocument)
+  let html: string
+  try {
+    html = messageHtml(message, pageUrl)
+  } finally {
+    restore()
+  }
+  return applyParagraphBreaks(toMarkdown(html, pageUrl)).replace(/^(\s*)#/gm, '$1\\#')
+}
+
+/** 選取範圍裡有文字的部分各在哪一篇貼文或留言，不在貼文裡的記 null */
+function selectedArticles(range: Range): Set<HTMLElement | null> {
+  const articles = new Set<HTMLElement | null>()
+  const root = range.commonAncestorContainer
+  const add = (node: Node) => {
+    if (!range.intersectsNode(node)) return
+    // 三擊選取的終點常落在下一個元素的開頭，實際沒有選到那裡的文字
+    const start = node === range.startContainer ? range.startOffset : 0
+    const end = node === range.endContainer ? range.endOffset : undefined
+    if (node.textContent?.slice(start, end).trim()) {
+      articles.add(node.parentElement?.closest<HTMLElement>(ARTICLE) ?? null)
+    }
+  }
+  if (root.nodeType === Node.TEXT_NODE) add(root)
+  const walker = root.ownerDocument!.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+  while (walker.nextNode()) add(walker.currentNode)
+  return articles
+}
+
+function outermostArticle(article: HTMLElement): HTMLElement {
+  const parent = article.parentElement?.closest<HTMLElement>(ARTICLE)
+  return parent ? outermostArticle(parent) : article
+}
+
+/**
+ * 選取內容的網址、標題與作者。只有選取的文字確定都是貼文作者寫的，才記作者：
+ * 跨出一篇貼文、選到留言、或貼文是分享貼文時都不記
+ */
+export async function readSelectedPost(
+  range: Range,
+  text: string,
+  pageUrl: string,
+): Promise<Pick<FacebookPost, 'url' | 'title' | 'author'> | undefined> {
+  const selected = selectedArticles(range)
+  const posts = new Set(Array.from(selected, (el) => el && outermostArticle(el)))
+  const [post] = posts
+  if (posts.size === 1 && !post) return undefined
+  const selectedTitle = titleFrom(text, undefined)
+  if (posts.size !== 1 || !post) return { url: withoutTracking(pageUrl), title: selectedTitle }
+
+  const author = postAuthor(post)
+  const [message] = messagesIn(post)
+  const shared = nameBlocks(post).length > 1 || messagesIn(post).length > 1
+  const byAuthor = !shared && selected.size === 1 && selected.has(post)
+  const name = byAuthor ? nameIn(author) : undefined
+  return {
+    // 讀不到貼文網址時記作者的頁面，不記目前網址：那可能是另一篇貼文
+    url: permalinkOf(post)?.url ?? videoIn(post) ?? profileUrl(author) ?? withoutTracking(pageUrl),
+    title: shared || !message ? selectedTitle : titleFrom(await messageMarkdown(message, pageUrl), nameIn(author)),
+    ...(name && { author: name }),
+  }
+}
+
+export async function extractFacebookPost(
+  document: Document,
+  pageUrl: string,
+): Promise<FacebookPost | undefined> {
+  const page = permalink(pageUrl)
+  const posts = postsIn(openModal(document) ?? document.querySelector('[role="main"]') ?? document.body)
+  // 單篇貼文的網址只認那一篇，對不到就不存，避免存成別人的貼文
+  const article = page
+    ? posts.find((post) => permalinkOf(post)?.id === page.id)
+    : closestToCenter(posts, document)
+  if (!article || nameBlocks(article).length !== 1 || messagesIn(article).length !== 1 || !timeLink(article)) {
+    return undefined
+  }
+
+  const expanded = await expand(article)
+  // 展開時 Facebook 可能換掉整個內文區塊，展開後才讀
+  const [message] = messagesIn(article)
+  const text = message ? await messageMarkdown(message, pageUrl) : ''
+  if (!message || !text) return undefined
+  const own = ownedBy(article)
+  const attached = (el: Element) => own(el) && isAfter(el, message) && !message.contains(el)
+
+  const images = new Set(
+    Array.from(article.querySelectorAll('img'))
+      .filter(attached)
+      // 還沒捲到的圖片尚未載入，沒有原始尺寸，改看排版寬度
+      .filter((img) => img.width >= MIN_DISPLAY_WIDTH && Math.max(img.naturalWidth, img.width) >= MIN_IMAGE_WIDTH)
+      // 外部連結的預覽縮圖與影片封面不是貼文的圖片
+      .filter((img) => {
+        const link = img.closest('a')
+        return !link || !(externalUrl(link.href, pageUrl) ?? parseFacebookVideoUrl(link.href))
+      })
+      .map((img) => img.currentSrc || img.src),
+  )
+  const hidden = Array.from(article.querySelectorAll('a *, a'))
+    .filter(attached)
+    .map((el) => /^\+(\d+)$/.exec(el.textContent?.trim() ?? '')?.[1])
+    .find(Boolean)
+
+  const video = videoIn(article)
+  const contentMarkdown = [
+    text,
+    !expanded ? '> 內文沒有完整展開，筆記只包含頁面上顯示的部分' : '',
+    video,
+    ...Array.from(images, (src) => `![](${src})`),
+    images.size > 0 && hidden ? `> 相簿另有 ${hidden} 張圖片未顯示在頁面上，因此沒有存入筆記` : '',
+  ]
+    .filter(Boolean)
+    .join('\n\n')
+
+  const author = postAuthor(article)
+  const name = nameIn(author)
+  return {
+    url: (page ?? permalinkOf(article))?.url ?? video ?? profileUrl(author) ?? withoutTracking(pageUrl),
+    title: titleFrom(text, name),
+    ...(name && { author: name }),
+    contentMarkdown,
+    ...(!page && { notice: `已存入${posts.length > 1 ? '畫面中央的' : ''}貼文${name ? `，作者：${name}` : ''}` }),
+  }
+}
+
+export const facebookPostSource: Source = {
+  matches: ({ url }) => isFacebookPostPage(url),
+  async extract({ document, url }) {
+    const post = await extractFacebookPost(document, url)
+    // 不退回原生抽取：那會把整片動態牆與留言存成筆記
+    if (!post) throw new Error('找不到可擷取的 Facebook 貼文，請先選取文字，再以右鍵選單擷取選取內容')
+    const { contentMarkdown, ...metadata } = post
+    return { contentMarkdown, metadata: { ...metadata, domain: new URL(url).hostname } }
+  },
+  // 作者與來源以選取位置所在的貼文為準，不是畫面中央那一篇；選取不在貼文內時只記頁面本身
+  selectionMetadata: async ({ document, url }, { range, text }) => ({
+    url: withoutTracking(url),
+    title: document.title,
+    ...(range && (await readSelectedPost(range, text, url))),
+    domain: new URL(url).hostname,
+  }),
+  tidySelection: tidyControls,
+}

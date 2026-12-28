@@ -1,5 +1,6 @@
 import { youtubeCollectionKind } from '@hyday-capture/organize-engine'
 import { articleSource } from './articlePage'
+import { facebookPostSource } from './facebookPost'
 import { facebookVideoSource } from './facebookVideo'
 import { notionSource } from './notionPage'
 import type { Page, Source } from './source'
@@ -11,6 +12,8 @@ import { youtubeSource } from './youtubePage'
 const SOURCES: Source[] = [
   youtubeSource,
   facebookVideoSource,
+  // 必須在影片之後：影片頁也屬於 facebook.com
+  facebookPostSource,
   notionSource,
   substackSource,
   articleSource,

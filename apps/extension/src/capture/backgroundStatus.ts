@@ -9,7 +9,7 @@ export const BACKGROUND_STATUS_KEY = 'backgroundCaptureStatus'
 
 export type BackgroundCaptureStatus = { at: number } & (
   | { state: 'running' }
-  | { state: 'done'; filename: string; collided: boolean; skippedImages: number }
+  | { state: 'done'; filename: string; collided: boolean; skippedImages: number; notice?: string }
   | { state: 'error'; message: string }
 )
 

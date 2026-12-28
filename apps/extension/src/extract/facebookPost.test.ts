@@ -1,0 +1,534 @@
+// @vitest-environment happy-dom
+// @vitest-environment-options {"url": "https://www.facebook.com/demo.page"}
+import { beforeEach, describe, expect, it } from 'vitest'
+import { extractFacebookPost, isFacebookPostPage, readSelectedPost } from './facebookPost'
+
+const PAGE = 'https://www.facebook.com/demo.page'
+const POST = `${PAGE}/posts/pfbidDemoA`
+
+type Post = {
+  author?: string
+  link?: string
+  message?: string
+  images?: string
+  rest?: string
+}
+
+function post({ author = '示範作者', link = POST, message = '', images = '', rest = '' }: Post): string {
+  return `<div role="article">
+    <div data-ad-rendering-role="profile_name"><h3><a href="/demo.page">${author}</a> <span>已驗證</span></h3></div>
+    <a href="${link}?__cft__=track">3 小時</a>
+    ${message && `<div data-ad-rendering-role="story_message">${message}</div>`}
+    ${images}${rest}
+    <div role="button">讚</div><div role="button">分享</div></div>`
+}
+const setUrl = (url: string) =>
+  (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM.setURL(url)
+/** 分享貼文：外層是分享者，後面接原貼文的作者、時間與內文 */
+const share = ({ link = POST, note = '', target = `${PAGE}/posts/pfbidOriginal`, images = '' }) => post({
+  author: '分享者',
+  link,
+  message: note && `<div dir="auto">${note}</div>`,
+  images,
+  rest: `<div data-ad-rendering-role="profile_name"><h4><a href="/original">原作者</a></h4></div>
+    <a href="${target}">2 天</a><div data-ad-rendering-role="story_message"><div dir="auto">原貼文內容</div></div>`,
+})
+const comment = (text: string) =>
+  `<div role="article" aria-label="示範訪客的留言"><a href="${POST}?comment_id=1">1 分鐘</a><div dir="auto">${text}</div></div>`
+
+function render(html: string): void {
+  document.body.innerHTML = html
+  // happy-dom 不載入圖片也不排版，由屬性提供尺寸與位置
+  for (const img of document.querySelectorAll('img')) {
+    const width = Number(img.getAttribute('data-width') ?? 0)
+    Object.defineProperty(img, 'naturalWidth', { value: width })
+    Object.defineProperty(img, 'width', { value: Number(img.getAttribute('data-shown') ?? img.getAttribute('width') ?? width) })
+  }
+  for (const el of document.querySelectorAll<HTMLElement>('[data-top]')) {
+    const top = Number(el.dataset.top)
+    const bottom = Number(el.dataset.bottom)
+    el.getBoundingClientRect = () => ({ top, bottom, height: bottom - top }) as DOMRect
+  }
+}
+
+/** 從一個節點的開頭選到另一個節點的結尾 */
+function select(from: Element, to: Element = from) {
+  const range = document.createRange()
+  range.setStart(from, 0)
+  range.setEnd(to, to.childNodes.length)
+  return [range, range.toString()] as const
+}
+const messages = () => Array.from(document.querySelectorAll('[data-ad-rendering-role="story_message"] div'))
+
+beforeEach(() => {
+  setUrl(PAGE)
+  document.body.innerHTML = ''
+})
+
+describe('isFacebookPostPage', () => {
+  it('動態牆、粉絲專頁、社團與單篇貼文都走貼文擷取', () => {
+    for (const url of [
+      'https://www.facebook.com/',
+      PAGE,
+      POST,
+      'https://www.facebook.com/groups/123/posts/456/',
+      'https://www.facebook.com/permalink.php?story_fbid=1&id=2',
+      'https://zh-tw.facebook.com/demo.page',
+    ]) {
+      expect(isFacebookPostPage(url), url).toBe(true)
+    }
+  })
+
+  it('說明中心等文章型頁面與其他網站照一般網頁擷取', () => {
+    for (const url of [
+      'https://www.facebook.com/help/123',
+      'https://www.facebook.com/privacy/policy/',
+      'https://developers.facebook.com/docs/',
+      'https://notfacebook.com/',
+    ]) {
+      expect(isFacebookPostPage(url), url).toBe(false)
+    }
+  })
+})
+
+describe('extractFacebookPost', () => {
+  it('單篇貼文只留貼文文字與圖片，不含留言、介面文字與頭像', async () => {
+    render(`<div role="main">${post({
+      message: '<div dir="auto">第一行</div><div dir="auto">第二行 <img alt="😀" src="https://static.example/e.png"></div>',
+      images: `<img src="https://cdn.example/avatar.jpg" data-width="40">
+        <a href="/photo/?fbid=1"><img src="https://cdn.example/photo.jpg?a=1&amp;b=2" data-width="1080" alt="可能是風景"></a>`,
+      rest: comment('這是留言'),
+    })}</div>`)
+
+    expect(await extractFacebookPost(document, `${POST}?__cft__=track`)).toEqual({
+      url: POST,
+      title: '第一行',
+      author: '示範作者',
+      contentMarkdown: '第一行\n\n第二行 😀\n\n![](https://cdn.example/photo.jpg?a=1&b=2)',
+    })
+  })
+
+  it('彈出視窗開著時只看視窗裡的貼文，不拿背景的貼文', async () => {
+    render(`<div role="main">${post({ author: '背景作者', message: '背景貼文' })}</div>
+      <div role="dialog" aria-modal="true">${post({ message: '視窗貼文' })}</div>`)
+    expect(await extractFacebookPost(document, POST)).toMatchObject({
+      author: '示範作者',
+      contentMarkdown: '視窗貼文',
+    })
+  })
+
+  it('從動態牆開啟的彈出視窗還在載入時，不存背景的貼文', async () => {
+    render(`<div role="main">${post({ author: '背景作者', message: '背景貼文' })}</div>
+      <div role="dialog" aria-modal="true">載入中</div>`)
+    expect(await extractFacebookPost(document, 'https://www.facebook.com/')).toBeUndefined()
+  })
+
+  it('通知清單這類沒有擋住頁面的視窗開著時，仍擷取頁面上的貼文', async () => {
+    render(`<div role="main">${post({ message: '頁面貼文' })}</div><div role="dialog">通知</div>`)
+    expect((await extractFacebookPost(document, PAGE))?.contentMarkdown).toBe('頁面貼文')
+  })
+
+  it('別篇貼文的內文、標題或分享卡片連到目標貼文時，不誤認成目標', async () => {
+    const other = post({
+      author: '其他作者',
+      link: `${PAGE}/posts/pfbidOther`,
+      message: `<div dir="auto">推薦 <a href="${POST}">這篇</a></div>`,
+      rest: `<a href="${POST}">分享卡片</a>`,
+    }).replace('<span>已驗證</span>', `分享了<a href="${POST}">貼文</a>`)
+    render(`<div role="main">${other}${post({ message: '目標貼文' })}</div>`)
+    expect((await extractFacebookPost(document, POST))?.contentMarkdown).toBe('目標貼文')
+  })
+
+  it('時間連結尚未載入網址的貼文，不誤認成目前網址的貼文', async () => {
+    setUrl(POST)
+    const pending = post({ author: '其他作者', message: '其他貼文' }).replace(`${POST}?__cft__=track`, '#')
+    render(`<div role="main">${pending}${post({ message: '目標貼文' })}</div>`)
+    expect((await extractFacebookPost(document, POST))?.contentMarkdown).toBe('目標貼文')
+    render(`<div role="main">${pending}</div>`)
+    expect(await extractFacebookPost(document, POST)).toBeUndefined()
+  })
+
+  it('沒有時間連結的貼文，不用分享卡片的網址認定身分', async () => {
+    const shared = post({ author: '其他作者', message: '其他貼文', rest: `<a href="${POST}">分享卡片</a>` })
+    render(`<div role="main">${shared.replace(`${POST}?__cft__=track`, '/demo.page')}</div>`)
+    expect(await extractFacebookPost(document, POST)).toBeUndefined()
+  })
+
+  it('分享貼文不存，無論自己有沒有寫文字、原貼文有沒有文字', async () => {
+    const photo = '<a href="/photo/1"><img src="https://cdn.example/1.jpg" data-width="800"></a>'
+    const original = /<div data-ad-rendering-role="story_message"><div dir="auto">原貼文內容<\/div><\/div>/
+    for (const html of [
+      share({ note: '我的想法' }),
+      share({}),
+      share({ images: photo }).replace(original, ''),
+      share({ note: '我的想法', images: photo }).replace(original, ''),
+    ]) {
+      render(`<div role="main">${html}</div>`)
+      expect(await extractFacebookPost(document, POST)).toBeUndefined()
+      expect(await extractFacebookPost(document, PAGE)).toBeUndefined()
+    }
+  })
+
+  it('分享貼文的時間連結尚未載入時，不用原貼文的網址認定身分', async () => {
+    setUrl(POST)
+    const photo = '<a href="/photo/1"><img src="https://cdn.example/1.jpg" data-width="800"></a>'
+    render(`<div role="main">${share({ target: POST, images: photo }).replace(`${POST}?__cft__=track`, '#')}</div>`)
+    expect(await extractFacebookPost(document, POST)).toBeUndefined()
+    const bare = post({ images: photo, rest: `<a href="${POST}">分享卡片</a>` })
+    for (const pending of ['href="#"', 'role="link"', 'href="/reel/777"']) {
+      render(`<div role="main">${bare.replace(`href="${POST}?__cft__=track"`, pending)}</div>`)
+      expect(await extractFacebookPost(document, POST), pending).toBeUndefined()
+    }
+  })
+
+  it('彈出視窗裡的貼文無法核對網址、或是別篇時不存', async () => {
+    const card = post({ message: '視窗貼文' })
+    for (const link of ['#', '/reel/777', `${PAGE}/posts/pfbidOther`]) {
+      render(`<div role="dialog" aria-modal="true">${card.replace(`${POST}?__cft__=track`, link)}</div>`)
+      expect(await extractFacebookPost(document, POST), link).toBeUndefined()
+    }
+  })
+
+  it('疊了多層彈出視窗時，只看最上層', async () => {
+    render(`<div role="dialog" aria-modal="true">${post({ message: '下層貼文' })}</div>
+      <div role="dialog" aria-modal="true">${post({ message: '上層貼文' })}</div>`)
+    expect((await extractFacebookPost(document, POST))?.contentMarkdown).toBe('上層貼文')
+  })
+
+  it('沒有文字、讀不到標頭或時間連結的貼文不存', async () => {
+    const photo = '<img src="https://cdn.example/1.jpg" data-width="800">'
+    const withText = post({ message: '貼文', images: photo })
+    for (const html of [
+      post({ images: photo }),
+      post({ images: photo, rest: '<div dir="auto">2 天 公開</div>' }),
+      withText.replace('data-ad-rendering-role="profile_name"', ''),
+      withText.replace(/<a href="[^"]*track">3 小時<\/a>/, ''),
+      // 有兩段內文但讀不到原作者，可能是分享
+      post({ message: '貼文', rest: '<div data-ad-rendering-role="story_message">另一段</div>' }),
+    ]) {
+      render(`<div role="main">${html}</div>`)
+      expect(await extractFacebookPost(document, PAGE)).toBeUndefined()
+    }
+  })
+
+  it('中央的貼文不能存時，不改存旁邊的貼文', async () => {
+    const middle = window.innerHeight / 2
+    render(`<div role="main"><div>${share({ note: '中央的分享' })}</div><div>${post({ message: '旁邊的貼文' })}</div></div>`)
+    const [center, next] = document.querySelectorAll<HTMLElement>('[role="article"]')
+    center!.getBoundingClientRect = () => ({ top: middle - 10, bottom: middle + 10, height: 1 }) as DOMRect
+    next!.getBoundingClientRect = () => ({ top: middle + 20, bottom: middle + 90, height: 1 }) as DOMRect
+    expect(await extractFacebookPost(document, PAGE)).toBeUndefined()
+  })
+
+  describe('單篇社團貼文', () => {
+    const GROUP = 'https://www.facebook.com/groups/demo'
+    const groupPost = (member: string) => `<div role="dialog" aria-modal="true"><div role="article">
+      <a href="/groups/demo/"><img src="https://cdn.example/g.jpg"></a><a href="/groups/demo/user/7/"><img src="https://cdn.example/u.jpg"></a>
+      <div data-ad-rendering-role="profile_name"><h3><a href="/groups/demo/?__tn__=x">示範社團</a></h3></div>
+      ${member}<a href="/groups/demo/?multi_permalinks=456&amp;__tn__=x">3 小時</a>
+      <div data-ad-rendering-role="story_message"><div dir="auto">社團貼文</div></div></div></div>`
+
+    it('以參數裡的編號核對貼文，作者是成員而不是社團', async () => {
+      render(groupPost('<a href="/groups/demo/user/7/?__tn__=x">示範成員</a>'))
+      expect(await extractFacebookPost(document, `${GROUP}/posts/456/`)).toMatchObject({
+        url: `${GROUP}/posts/456`,
+        author: '示範成員',
+        contentMarkdown: '社團貼文',
+      })
+      expect(await extractFacebookPost(document, `${GROUP}/posts/999/`)).toBeUndefined()
+      expect(await readSelectedPost(...select(messages()[0]!), PAGE)).toMatchObject({ url: `${GROUP}/posts/456`, author: '示範成員' })
+    })
+
+    it('匿名發文不把社團名稱當成作者', async () => {
+      render(groupPost('<span>匿名成員</span>'))
+      const result = await extractFacebookPost(document, `${GROUP}/posts/456/`)
+      expect(result?.contentMarkdown).toBe('社團貼文')
+      expect(result).not.toHaveProperty('author')
+    })
+  })
+
+  it('照片頁的留言不當成貼文', async () => {
+    render(`<div role="main"><div role="article"><a href="/visitor?comment_id=9">示範訪客</a><div dir="auto">留言</div>
+      <a href="/photo/?fbid=1&amp;comment_id=9">1 分鐘</a></div></div>`)
+    expect(await extractFacebookPost(document, 'https://www.facebook.com/photo/?fbid=1')).toBeUndefined()
+  })
+
+  it('外部連結預覽的縮圖不存', async () => {
+    const card = `<a href="https://l.facebook.com/l.php?u=${encodeURIComponent('https://example.com/')}">
+      <img src="https://cdn.example/preview.jpg" data-width="600"></a>`
+    render(`<div role="main">${post({ message: '分享文章', images: card })}</div>`)
+    expect((await extractFacebookPost(document, POST))?.contentMarkdown).toBe('分享文章')
+  })
+
+  it('留言裡的影片、相簿張數與按鈕不影響貼文', async () => {
+    const reply = comment('留言').replace('</div></div>', `</div><a href="/reel/555">影片</a><a href="/photo/9"><div>+4</div></a>
+      <div role="button" id="reply">查看更多</div></div>`)
+    const photo = '<img src="https://cdn.example/1.jpg" data-width="800">'
+    render(`<div role="main">${post({ message: '貼文', images: photo, rest: reply })}</div>`)
+    let clicked = 0
+    document.getElementById('reply')!.addEventListener('click', () => (clicked += 1))
+    expect((await extractFacebookPost(document, POST))?.contentMarkdown).toBe('貼文\n\n![](https://cdn.example/1.jpg)')
+    expect(clicked).toBe(0)
+  })
+
+  it('內文裡的換行分段，讀完後頁面維持原狀', async () => {
+    render(`<div role="main">${post({ message: '<div dir="auto" style="white-space: pre-wrap">甲行\n乙行</div>' })}</div>`)
+    const before = document.body.innerHTML
+    expect((await extractFacebookPost(document, POST))?.contentMarkdown).toBe('甲行\n\n乙行')
+    expect(document.body.innerHTML).toBe(before)
+  })
+
+  it('標題裡的連結只留文字，過長時截斷', async () => {
+    render(`<div role="main">${post({ message: `<div dir="auto">看 <a href="https://example.com/a">範例</a>${'字'.repeat(80)}</div>` })}</div>`)
+    expect((await extractFacebookPost(document, POST))?.title).toBe(`看 範例${'字'.repeat(56)}…`)
+  })
+
+  it('標頭的頭像、縮小顯示的圖片、隱藏的圖片與影片封面不存', async () => {
+    const card = post({
+      message: '貼文',
+      images: `<img src="https://cdn.example/small.jpg" data-width="320" data-shown="40">
+        <img src="https://cdn.example/hidden.jpg" data-width="800" data-shown="0">
+        <a href="/reel/42"><img src="https://cdn.example/poster.jpg" data-width="640"></a>`,
+    }).replace('<div role="article">', '$&<img src="https://cdn.example/header.jpg" data-width="800">')
+    render(`<div role="main">${card}</div>`)
+    expect((await extractFacebookPost(document, POST))?.contentMarkdown).toBe('貼文\n\nhttps://www.facebook.com/reel/42')
+  })
+
+  it('內文引用某則留言的貼文仍是貼文', async () => {
+    render(`<div role="main">${post({
+      message: `<div dir="auto">請看 <a href="${PAGE}/posts/pfbidX?comment_id=5">這則留言</a></div>`,
+    })}</div>`)
+    expect((await extractFacebookPost(document, PAGE))?.contentMarkdown).toBe('請看 這則留言')
+  })
+
+  it('單篇網址對應的貼文優先於畫面上的其他貼文', async () => {
+    render(`<div role="main">
+      ${post({ author: '其他作者', link: `${PAGE}/posts/pfbidOther`, message: '其他貼文' })}
+      ${post({ message: '目標貼文' })}</div>`)
+    expect((await extractFacebookPost(document, POST))?.contentMarkdown).toBe('目標貼文')
+  })
+
+  it('單篇網址對不到任何貼文時不改存其他貼文，避免彈出視窗還在載入時存到背景的貼文', async () => {
+    render(`<div role="main">${post({ author: '背景作者', link: `${PAGE}/posts/pfbidOther`, message: '背景貼文' })}</div>
+      <div role="dialog" aria-modal="true">載入中</div>`)
+    expect(await extractFacebookPost(document, POST)).toBeUndefined()
+  })
+
+  it('從留言通知進入的網址仍對應那一篇貼文，來源不留留言編號', async () => {
+    render(`<div role="main">${post({ author: '其他作者', link: `${PAGE}/posts/pfbidOther`, message: '其他貼文' })}
+      ${post({ message: '目標貼文' })}</div>`)
+    expect(await extractFacebookPost(document, `${POST}?comment_id=9`)).toMatchObject({
+      url: POST,
+      contentMarkdown: '目標貼文',
+    })
+  })
+
+  it('貼文本體沒有標記時，不把留言當成貼文', async () => {
+    render(`<div role="main"><div dir="auto">貼文</div>${comment('這是留言')}</div>`)
+    expect(await extractFacebookPost(document, PAGE)).toBeUndefined()
+  })
+
+  it('同一篇貼文的連結寫法和網址不同時仍能對應', async () => {
+    render(`<div role="main">${post({ link: '/groups/123/permalink/456/', message: '社團貼文' })}
+      ${post({ link: '/groups/123/posts/789/', message: '其他貼文' })}</div>`)
+    expect(
+      await extractFacebookPost(document, 'https://www.facebook.com/groups/demo.group/posts/456/'),
+    ).toMatchObject({ contentMarkdown: '社團貼文' })
+  })
+
+  it('以查詢參數指定的單篇貼文也能對應', async () => {
+    render(`<div role="main">
+      ${post({ link: '/permalink.php?story_fbid=111&id=9', message: '其他貼文' })}
+      ${post({ message: '目標貼文' }).replace(`${POST}?__cft__=track`, '/permalink.php?story_fbid=222&id=9&__tn__=x')}</div>`)
+    expect(
+      await extractFacebookPost(document, 'https://www.facebook.com/permalink.php?story_fbid=222&id=9&ref=share'),
+    ).toMatchObject({
+      url: 'https://www.facebook.com/permalink.php?story_fbid=222&id=9',
+      contentMarkdown: '目標貼文',
+    })
+  })
+
+  it('動態牆選畫面中央的貼文，並告知作者，來源改記那一篇的網址', async () => {
+    const middle = window.innerHeight / 2
+    render(`<div role="main">
+      <div>${post({ author: '上方作者', link: `${PAGE}/posts/pfbidUp`, message: '上方貼文' })}</div>
+      <div>${post({ author: '中央作者', link: `${PAGE}/posts/pfbidMid`, message: '中央貼文' })}</div></div>`)
+    const [up, mid] = document.querySelectorAll<HTMLElement>('[role="article"]')
+    up!.getBoundingClientRect = () => ({ top: -500, bottom: middle - 50, height: 1 }) as DOMRect
+    mid!.getBoundingClientRect = () => ({ top: middle - 40, bottom: middle + 300, height: 1 }) as DOMRect
+
+    expect(await extractFacebookPost(document, 'https://www.facebook.com/')).toEqual({
+      url: `${PAGE}/posts/pfbidMid`,
+      title: '中央貼文',
+      author: '中央作者',
+      contentMarkdown: '中央貼文',
+      notice: '已存入畫面中央的貼文，作者：中央作者',
+    })
+  })
+
+  it('影片貼文保留影片網址，時間連結尚未載入時以影片網址當來源', async () => {
+    render(`<div role="main">${post({
+      message: '<div dir="auto">影片說明 <a href="/reel/999">其他影片</a></div>',
+      rest: '<a href="/demo.page/videos/123456/?__tn__=x">播放</a><video></video>',
+    }).replace(`${POST}?__cft__=track`, '#')}</div>`)
+    expect(await extractFacebookPost(document, PAGE)).toMatchObject({
+      url: 'https://www.facebook.com/watch/?v=123456',
+      contentMarkdown: '影片說明 其他影片\n\nhttps://www.facebook.com/watch/?v=123456',
+    })
+  })
+
+  it('粉絲專頁只載入一篇貼文時，結果也顯示作者', async () => {
+    render(`<div role="main">${post({ message: '唯一的貼文' })}</div>`)
+    expect((await extractFacebookPost(document, PAGE))?.notice).toBe('已存入貼文，作者：示範作者')
+  })
+
+  it('先展開內文的查看更多再讀取，不點內文以外的按鈕', async () => {
+    render(`<div role="main">${post({
+      message: '<div dir="auto">開頭…<div role="button">查看更多</div></div>',
+      rest: '<div role="button" id="outside">查看更多</div>',
+    })}</div>`)
+    let outside = 0
+    document.getElementById('outside')!.addEventListener('click', () => (outside += 1))
+    const message = document.querySelector('[data-ad-rendering-role="story_message"]')!
+    message.querySelector('[role="button"]')!.addEventListener('click', () => {
+      setTimeout(() => (message.innerHTML = '<div dir="auto">開頭與完整內容</div>'), 20)
+    })
+
+    expect((await extractFacebookPost(document, POST))?.contentMarkdown).toBe('開頭與完整內容')
+    expect(outside).toBe(0)
+  })
+
+  it('內文一直沒有展開時，註明內容不完整', async () => {
+    render(`<div role="main">${post({
+      message: '<div dir="auto">開頭…<div role="button">查看更多</div></div>',
+    })}</div>`)
+    expect((await extractFacebookPost(document, POST))?.contentMarkdown).toBe(
+      '開頭…\n\n> 內文沒有完整展開，筆記只包含頁面上顯示的部分',
+    )
+  })
+
+  it('圖片以 200px 為界，留言裡的圖片不存', async () => {
+    const reply = comment('留言').replace('</div></div>', '</div><img src="https://cdn.example/reply.jpg" data-width="800"></div>')
+    render(`<div role="main">${post({
+      message: '貼文',
+      images: `<img src="https://cdn.example/199.jpg" data-width="199"><img src="https://cdn.example/200.jpg" data-width="200">`,
+      rest: reply,
+    })}</div>`)
+    expect((await extractFacebookPost(document, PAGE))?.contentMarkdown).toBe('貼文\n\n![](https://cdn.example/200.jpg)')
+  })
+
+  it('比畫面還高的貼文涵蓋中央時，優先於邊緣較靠近中央的貼文', async () => {
+    const middle = window.innerHeight / 2
+    render(`<div role="main"><div>${post({ message: '很長的貼文' })}</div><div>${post({ message: '下一篇' })}</div></div>`)
+    const [tall, next] = document.querySelectorAll<HTMLElement>('[role="article"]')
+    tall!.getBoundingClientRect = () => ({ top: -3000, bottom: middle + 200, height: 1 }) as DOMRect
+    next!.getBoundingClientRect = () => ({ top: middle + 20, bottom: middle + 900, height: 1 }) as DOMRect
+    expect((await extractFacebookPost(document, PAGE))?.contentMarkdown).toBe('很長的貼文')
+  })
+
+  it('相簿只存看得到的圖片，並註明未存入的張數', async () => {
+    render(`<div role="main">${post({
+      message: '相簿貼文 <a href="/hashtag/9">+9</a>',
+      images: `<a href="/photo/1"><img src="https://cdn.example/1.jpg" width="600"></a>
+        <a href="/photo/2"><img src="https://cdn.example/2.jpg" data-width="600"><div><div>+3</div></div></a>`,
+    })}</div>`)
+    expect((await extractFacebookPost(document, POST))?.contentMarkdown).toBe(
+      '相簿貼文 +9\n\n![](https://cdn.example/1.jpg)\n\n![](https://cdn.example/2.jpg)\n\n' +
+        '> 相簿另有 3 張圖片未顯示在頁面上，因此沒有存入筆記',
+    )
+  })
+
+  it('外部連結還原成原網址，主題標籤與站內連結只留文字', async () => {
+    const external = `https://lm.facebook.com/l.php?u=${encodeURIComponent('https://example.com/a?x=1&fbclid=abc')}&h=track`
+    render(`<div role="main">${post({
+      message: `<div dir="auto"><a href="/hashtag/demo?__eep__=6">#示範</a> 參考 <a href="${external}">example.com/a</a></div>`,
+    })}</div>`)
+    expect((await extractFacebookPost(document, POST))?.contentMarkdown).toBe(
+      '\\#示範 參考 [example.com/a](https://example.com/a?x=1)',
+    )
+  })
+
+  it('找不到貼文時回 undefined', async () => {
+    render('<div role="main"><p>載入中</p></div>')
+    expect(await extractFacebookPost(document, POST)).toBeUndefined()
+  })
+})
+
+describe('readSelectedPost', () => {
+  it('標題只取內文第一行，不含查看更多按鈕', async () => {
+    render(`<div role="main">${post({
+      message: '<div dir="auto">第一行</div><div dir="auto">第二行…<div role="button">查看更多</div></div>',
+    })}</div>`)
+    expect(await readSelectedPost(...select(messages()[1]!), 'https://www.facebook.com/')).toEqual({
+      url: POST,
+      title: '第一行',
+      author: '示範作者',
+    })
+  })
+
+  it('選取留言時，來源是留言所屬的貼文，作者留空', async () => {
+    render(`<div role="main">${post({ message: '貼文', rest: comment('留言') })}</div>`)
+    const reply = document.querySelector('[role="article"] [role="article"] [dir="auto"]')!
+    expect(await readSelectedPost(...select(reply), PAGE)).toEqual({ url: POST, title: '貼文' })
+  })
+
+  it('從貼文選到自己的留言時不記作者，往上或往下選結果相同', async () => {
+    render(`<div role="main">${post({ message: '<div dir="auto">貼文</div>', rest: comment('留言') })}</div>`)
+    const reply = document.querySelector('[role="article"] [role="article"] [dir="auto"]')!
+    expect(await readSelectedPost(...select(messages()[0]!, reply), PAGE)).toEqual({ url: POST, title: '貼文' })
+  })
+
+  it('跨出一篇貼文時不記作者，標題取選取的文字，來源記目前頁面並去掉追蹤參數', async () => {
+    render(`<div role="main">${post({ message: '<div dir="auto">第一篇</div>' })}
+      ${post({ author: '其他作者', link: `${PAGE}/posts/pfbidOther`, message: '<div dir="auto">第二篇</div>' })}<p>頁尾</p></div>`)
+    const [first, second] = messages()
+    const [range] = select(first!, second!)
+    expect(await readSelectedPost(range, '第一篇\n第二篇', `${PAGE}?__tn__=x&fbclid=y&v=1#z`)).toEqual({
+      url: `${PAGE}?v=1`,
+      title: '第一篇',
+    })
+    expect(await readSelectedPost(...select(second!, document.querySelector('p')!), PAGE)).not.toHaveProperty('author')
+  })
+
+  it('連點三下選取一段時，終點落在下一篇開頭仍算同一篇', async () => {
+    render(`<div role="main">${post({ message: '<div dir="auto">第一篇</div>' })}${post({ message: '<div dir="auto">第二篇</div>' })}</div>`)
+    const [first, second] = messages()
+    const [range, text] = select(first!)
+    range.setEnd(second!.firstChild!, 0)
+    // 標頭與時間沒有內容時，瀏覽器仍會把終點放在下一篇
+    for (const el of document.querySelectorAll('[role="article"] > a, [role="article"] h3, [role="button"]')) el.textContent = ''
+    expect((await readSelectedPost(range, text, PAGE))?.url).toBe(POST)
+  })
+
+  it('選取分享貼文時不記作者，標題取選取的文字', async () => {
+    render(`<div role="main">${share({ note: '我的想法' })}</div>`)
+    const [note, original] = messages()
+    expect(await readSelectedPost(...select(note!), PAGE)).toEqual({ url: POST, title: '我的想法' })
+    expect(await readSelectedPost(...select(original!), PAGE)).toEqual({ url: POST, title: '原貼文內容' })
+  })
+
+  it('分享者沒有時間連結時，來源不記成原貼文', async () => {
+    const card = share({}).replace(/<a href="[^"]*track">3 小時<\/a>/, '')
+    render(`<div role="main">${card}</div>`)
+    expect((await readSelectedPost(...select(messages()[0]!), PAGE))?.url).toBe(PAGE)
+  })
+
+  it('選取的貼文讀不到網址時，來源記作者的頁面，不記成目前網址的貼文', async () => {
+    render(`<div role="main">${post({ message: '<div dir="auto">別篇貼文</div>' }).replace(`${POST}?__cft__=track`, '#')}</div>`)
+    const selected = select(messages()[0]!)
+    expect((await readSelectedPost(...selected, `${PAGE}/posts/pfbidOther`))?.url).toBe('https://www.facebook.com/demo.page')
+  })
+
+  it('作者網址以編號表示時，來源保留編號、去掉追蹤參數', async () => {
+    const card = post({ message: '<div dir="auto">貼文</div>' })
+      .replace(`${POST}?__cft__=track`, '#')
+      .replace('href="/demo.page"', 'href="/profile.php?id=123&amp;__cft__=x"')
+    render(`<div role="main">${card}</div>`)
+    expect((await readSelectedPost(...select(messages()[0]!), PAGE))?.url).toBe('https://www.facebook.com/profile.php?id=123')
+  })
+
+  it('選取的文字不在任何貼文裡時回 undefined', async () => {
+    render('<div role="main"><p>簡介</p></div>')
+    expect(await readSelectedPost(...select(document.querySelector('p')!), PAGE)).toBeUndefined()
+  })
+})

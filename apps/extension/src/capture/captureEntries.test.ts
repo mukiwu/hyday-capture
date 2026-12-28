@@ -34,6 +34,11 @@ let html: string
 /** 右鍵擷取連結時，分頁載入後轉到的網址 */
 let redirect: string | undefined
 let files: Map<string, string>
+const FACEBOOK_PAGE = 'https://www.facebook.com/demo.page'
+const facebookHtml = `<html><body><div role="main"><div role="article"><div data-ad-rendering-role="profile_name"><h3><a href="/demo.page">示範作者</a></h3></div>
+  <a href="/demo.page/posts/pfbidDemo">1 小時</a>
+  <div data-ad-rendering-role="story_message"><div dir="auto">示範貼文</div></div></div></div></body></html>`
+
 let fetched: string[]
 let openedTabs: string[]
 let popupWindow: Window | undefined
@@ -103,7 +108,10 @@ function installChrome(activeUrl: string): void {
             fetched.push(url)
             return new Response('{}', { status: 500 })
           },
-          prepare: (window) => window.getSelection()!.selectAllChildren(window.document.getElementById('text')!),
+          prepare: (window) => {
+            const text = window.document.getElementById('text')
+            if (text) window.getSelection()!.selectAllChildren(text)
+          },
         }),
     },
   })
@@ -123,17 +131,22 @@ async function backgroundResult(): Promise<BackgroundCaptureStatus> {
 const menu = (menuItemId: string, linkUrl?: string) => () =>
   on.menu({ menuItemId, linkUrl } as never, { id: 1 } as never)
 
+async function popupResult(): Promise<{ className: string; textContent: string }> {
+  popupWindow = new Window({ url: 'chrome-extension://demo/popup.html' })
+  popupWindow.document.body.innerHTML = '<div id="status"></div>'
+  vi.stubGlobal('document', popupWindow.document)
+  vi.stubGlobal('window', popupWindow)
+  await import('../popup/main')
+  const status = popupWindow.document.getElementById('status')!
+  await vi.waitFor(() => expect(status.className).toMatch(/^(ok|warn|err)$/), { timeout: 5_000 })
+  return status
+}
+
 /** 每個入口擷取指定網址，回傳使用者看到的錯誤說明；成功時回 undefined */
 const entries: Record<string, (url: string) => Promise<string | undefined>> = {
   工具列圖示: async (url) => {
     installChrome(url)
-    popupWindow = new Window({ url: 'chrome-extension://demo/popup.html' })
-    popupWindow.document.body.innerHTML = '<div id="status"></div>'
-    vi.stubGlobal('document', popupWindow.document)
-    vi.stubGlobal('window', popupWindow)
-    await import('../popup/main')
-    const status = popupWindow.document.getElementById('status')!
-    await vi.waitFor(() => expect(status.className).toMatch(/^(ok|warn|err)$/), { timeout: 5_000 })
+    const status = await popupResult()
     return status.className === 'err' ? status.textContent : undefined
   },
   快捷鍵: (url) => background(url, () => on.command(CAPTURE_PAGE_COMMAND as never, { id: 1 } as never)),
@@ -207,4 +220,21 @@ it('文章內嵌播放清單時照常存成筆記，不計入未能保存的圖�
 it('右鍵擷取播放清單連結時不另開分頁', async () => {
   await entries['右鍵擷取連結']!(PLAYLIST)
   expect(openedTabs).toEqual([])
+})
+
+describe('Facebook 粉絲專頁的擷取結果顯示存入哪位作者的貼文', () => {
+  const notice = '已存入貼文，作者：示範作者'
+  beforeEach(() => {
+    html = facebookHtml
+  })
+
+  it('從工具列圖示擷取', async () => {
+    installChrome(FACEBOOK_PAGE)
+    expect((await popupResult()).textContent).toContain(notice)
+  })
+
+  it('從快捷鍵擷取，由隨後開啟的 popup 顯示', async () => {
+    expect(await entries['快捷鍵']!(FACEBOOK_PAGE)).toBeUndefined()
+    expect((await popupResult()).textContent).toContain(notice)
+  })
 })

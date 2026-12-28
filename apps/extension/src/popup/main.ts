@@ -51,8 +51,14 @@ function reportError(err: unknown): void {
   setStatus('err', `擷取失敗：${message}`)
 }
 
-function reportSaved(filename: string, collided: boolean, skippedImages: number): void {
+function reportSaved(
+  filename: string,
+  collided: boolean,
+  skippedImages: number,
+  notice: string | undefined,
+): void {
   const suffix = collided ? '（原檔名已存在，改用不重複檔名）' : ''
+  const extra = notice ? [document.createElement('br'), notice] : []
   if (skippedImages > 0) {
     setStatus(
       'warn',
@@ -61,9 +67,10 @@ function reportSaved(filename: string, collided: boolean, skippedImages: number)
       suffix,
       document.createElement('br'),
       `${skippedImages} 張圖片未能保存，已保留原網址`,
+      ...extra,
     )
   } else {
-    setStatus('ok', '已擷取，寫入 ', code(filename), suffix)
+    setStatus('ok', '已擷取，寫入 ', code(filename), suffix, ...extra)
   }
 }
 
@@ -79,7 +86,7 @@ async function capture(dir: FileSystemDirectoryHandle): Promise<void> {
   )
   try {
     const result = await captureActiveTab(dir, fetchImageViaWorker, undefined, controller.signal)
-    reportSaved(result.filename, result.collided, result.images.skipped)
+    reportSaved(result.filename, result.collided, result.images.skipped, result.notice)
   } catch (err) {
     if (
       (err instanceof ExtractionError && err.code === 'EXTRACT_CANCELLED') ||
@@ -122,7 +129,7 @@ function showBackgroundStatus(status: BackgroundCaptureStatus): void {
     return
   }
   if (status.state === 'done') {
-    reportSaved(status.filename, status.collided, status.skippedImages)
+    reportSaved(status.filename, status.collided, status.skippedImages, status.notice)
   } else {
     setStatus('err', `擷取失敗：${status.message}`)
   }

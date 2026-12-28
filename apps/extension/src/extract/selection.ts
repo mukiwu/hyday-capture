@@ -8,7 +8,7 @@ import type { ExtractedContent } from '@hyday-capture/organize-engine'
 import { normalizeExtractedMarkdown } from './contentExtraction'
 import { hardenParagraphs } from './hardenParagraphs'
 import { loadMarkdownConverter } from './markdownConverter'
-import type { Page } from './source'
+import type { Page, Source } from './source'
 import { withoutCollectionEmbeds } from './youtubeCollection'
 
 export type ExtractedPageMetadata = Omit<ExtractedContent, 'contentMarkdown'>
@@ -105,7 +105,10 @@ function tidy(doc: Document, pageUrl: string, preserveNewlines: boolean): void {
 }
 
 /** 沒有選取任何內容時回 undefined */
-export async function selectionMarkdown({ document, url }: Page): Promise<string | undefined> {
+export async function selectionMarkdown(
+  { document, url }: Page,
+  tidySource?: Source['tidySelection'],
+): Promise<string | undefined> {
   const view = document.defaultView
   const selection = view?.getSelection()
   if (!view || !selection) return undefined
@@ -117,6 +120,7 @@ export async function selectionMarkdown({ document, url }: Page): Promise<string
   const root = elementOf(range.commonAncestorContainer)
   const detached = document.implementation.createHTMLDocument()
   detached.body.append(detached.importNode(wrapped(cloneMarked(range, view), root, document), true))
+  tidySource?.(detached.body, url)
   tidy(detached, url, markFor(root, view) === 'pre')
   hardenParagraphs(detached)
 

@@ -184,6 +184,74 @@ describe('打包後的 content script', () => {
     expect(response.data.contentMarkdown).not.toMatch(/youtube|!\[|<iframe/)
   })
 
+  const facebookFeed = (first: string, second: string) =>
+    [first, second]
+      .map(
+        (name) => `<div role="article"><div data-ad-rendering-role="profile_name"><h3><a href="/${name}">${name}</a></h3></div>
+          <a href="https://www.facebook.com/${name}/posts/pfbid${name}">1 小時</a>
+          <div data-ad-rendering-role="story_message"><div dir="auto" id="${name}">${name} 的內文</div></div></div>`,
+      )
+      .join('')
+
+  it('Facebook 找不到貼文時請使用者改用選取，不存整頁內容', async () => {
+    const response = await extractFromPage(packaged, {
+      url: 'https://www.facebook.com/demo.page',
+      html: '<html><body><div role="main"><p>很長的介面文字</p></div></body></html>',
+      fetch: async () => new Response(''),
+    })
+    expect(response).toEqual({
+      ok: false,
+      error: '找不到可擷取的 Facebook 貼文，請先選取文字，再以右鍵選單擷取選取內容',
+    })
+  })
+
+  it('Facebook 擷取選取內容時，作者與來源取自選取位置所在的貼文', async () => {
+    const response = await extractFromPage(packaged, {
+      url: 'https://www.facebook.com/',
+      html: `<html><head><title>Facebook</title></head><body><div role="main">${facebookFeed('first', 'second')}</div></body></html>`,
+      fetch: async () => new Response(''),
+      message: { type: 'HYDAY_EXTRACT_SELECTION' },
+      prepare: (window) => window.getSelection()!.selectAllChildren(window.document.getElementById('second')!),
+    })
+    expect(response).toMatchObject({
+      ok: true,
+      data: {
+        contentMarkdown: 'second 的內文',
+        author: 'second',
+        url: 'https://www.facebook.com/second/posts/pfbidsecond',
+      },
+    })
+  })
+
+  it('Facebook 選取內容的外部連結還原成原網址，站內連結與按鈕不留追蹤網址', async () => {
+    const external = `https://l.facebook.com/l.php?u=${encodeURIComponent('https://example.com/a?fbclid=x')}&h=track`
+    const response = await extractFromPage(packaged, {
+      url: 'https://www.facebook.com/demo.page?__tn__=x',
+      html: `<html><body><p id="text"><a href="/hashtag/demo?__cft__=x">#示範</a> 參考 <a href="${external}">範例</a><span role="button">查看更多</span></p></body></html>`,
+      fetch: async () => new Response(''),
+      message: { type: 'HYDAY_EXTRACT_SELECTION' },
+      prepare: (window) => window.getSelection()!.selectAllChildren(window.document.getElementById('text')!),
+    })
+    expect(response).toMatchObject({
+      ok: true,
+      data: {
+        contentMarkdown: expect.stringMatching(/^\\?#示範 參考 \[範例\]\(https:\/\/example\.com\/a\)$/),
+        url: 'https://www.facebook.com/demo.page',
+      },
+    })
+  })
+
+  it('Facebook 頁面沒有貼文時，仍可擷取選取內容', async () => {
+    const response = await extractFromPage(packaged, {
+      url: 'https://www.facebook.com/demo.page',
+      html: '<html><head><title>示範頁面</title></head><body><p id="text">選取的文字</p></body></html>',
+      fetch: async () => new Response(''),
+      message: { type: 'HYDAY_EXTRACT_SELECTION' },
+      prepare: (window) => window.getSelection()!.selectAllChildren(window.document.getElementById('text')!),
+    })
+    expect(response).toMatchObject({ ok: true, data: { contentMarkdown: '選取的文字', title: '示範頁面' } })
+  })
+
   it('文章裡有網址無效的嵌入時，照常擷取文章', async () => {
     const paragraph = '<p>這是示範文章的段落，用來讓擷取器判斷正文範圍，內容足夠長才會被當成文章。</p>'.repeat(6)
     const response = await extractFromPage(packaged, {
