@@ -14,11 +14,17 @@ function positionOf(node: Element): { block: Element; top: Element } {
   return { block: top.parentElement ?? top, top }
 }
 
+/** 每個換行都會往外檢查，記住結果才不會重複掃描。新的段落只放進已經是區塊的元素，所以結果不會改變 */
+const containsBlock = new WeakMap<Element, boolean>()
+
 /** 舊網頁與 Google 文件會用 font、b 包住整篇文章，裡面有區塊時同樣當成區塊，否則順序會錯亂 */
 function isBlock(node: Node): boolean {
   if (node.nodeType !== 1) return false
   const el = node as Element
-  return el.matches(BLOCKS) || el.querySelector(BLOCKS) !== null
+  if (el.matches(BLOCKS)) return true
+  let contains = containsBlock.get(el)
+  if (contains === undefined) containsBlock.set(el, (contains = el.querySelector(BLOCKS) !== null))
+  return contains
 }
 
 /** 同一層裡排在前面、還沒遇到其他區塊的節點 */
