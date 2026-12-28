@@ -36,8 +36,10 @@ function keepPageIntact(defuddle: object, document: Document, pageUrl: string): 
   type Internals = { _resolveNoscriptImages(body: Queryable): void; _inExtractorPipelineRun: boolean }
   // full 入口外面多包了一層，負責讀頁面的是裡面那個
   const internals = (defuddle as { defuddle: Internals }).defuddle
-  if (new URL(pageUrl).hostname.includes('medium.com')) {
-    internals._inExtractorPipelineRun = Array.from(document.querySelectorAll('article')).some(containsEditable)
+  // 網址條件與文章的選法和 Defuddle 相同，只看它真的會清理的那一篇
+  if (new URL(pageUrl).hostname.includes('medium.com') || pageUrl.includes('.medium.com')) {
+    const article = document.querySelector('article.meteredContent') ?? document.querySelector('article')
+    internals._inExtractorPipelineRun = article !== null && containsEditable(article)
   }
   const resolveNoscriptImages = internals._resolveNoscriptImages
   Object.assign(internals, {

@@ -272,7 +272,7 @@ describe('打包後的 content script', () => {
 
     it.each([
       ['編輯器在文章裡', (editor: string) => `<article>${editor}</article>`],
-      ['文章在編輯器裡', (editor: string) => `<div contenteditable="true"><article>${editor}</article></div>`],
+      ['文章在編輯器裡', (editor: string) => `<div contenteditable="true"><article>${editor.replace(' contenteditable="true"', '')}</article></div>`],
     ])('Medium 的草稿完全不改動：%s', async (_name, wrap) => {
       const draft = '<div contenteditable="true"><p>Share</p><p>Dec 28, 2026</p><div><a href="https://medium.com/plans">方案</a></div><p>草稿內容</p></div>'
       const body = `<main>${wrap(draft)}${paragraph}</main>`
@@ -295,11 +295,35 @@ describe('打包後的 content script', () => {
       expect(changes).toEqual([])
     })
 
-    it('唯讀的 role=textbox 不是編輯器，分段照常', async () => {
+    it('一般 Medium 文章仍由專用擷取器處理，即使別的區塊有留言框', async () => {
+      const response = await extractFromPage(packaged, {
+        url: 'https://medium.com/@demo/post-1',
+        html: `<html><head><title>網頁標題 | Medium</title><meta property="og:site_name" content="Medium"></head><body>
+          <article><h1 data-testid="storyTitle">文章標題</h1><a data-testid="authorName">示範作者</a><p>Listen</p>${paragraph}</article>
+          <article><textarea></textarea></article></body></html>`,
+        fetch: async () => new Response(''),
+      })
+      expect(response).toMatchObject({ ok: true, data: { title: '文章標題', author: '示範作者' } })
+      expect(JSON.stringify(response)).not.toContain('Listen')
+    })
+
+    it('一般文章的延遲載入圖片仍換成真正的網址', async () => {
+      const response = await extractFromPage(packaged, {
+        url: 'https://example.com/post',
+        html: `<html><head><title>示範文章</title></head><body><article>${paragraph}${LAZY}${paragraph}</article></body></html>`,
+        fetch: async () => new Response(''),
+      })
+      expect(response).toMatchObject({
+        ok: true,
+        data: { contentMarkdown: expect.stringContaining('![圖](https://example.com/a.png)') },
+      })
+    })
+
+    it.each(['contenteditable="false"', 'aria-readonly="true"'])('唯讀的 role=textbox（%s）不是編輯器，分段照常', async (readonly) => {
       const response = await extractFromPage(packaged, {
         url: 'https://example.com/post',
         html: `<html><head><title>示範文章</title></head><body><article>${paragraph}
-          <div role="textbox" contenteditable="false" ${PRE}>甲段\n\n乙段</div></article></body></html>`,
+          <div role="textbox" ${readonly} ${PRE}>甲段\n\n乙段</div></article></body></html>`,
         fetch: async () => new Response(''),
       })
       expect(response).toMatchObject({ ok: true, data: { contentMarkdown: expect.stringContaining('甲段\n\n乙段') } })

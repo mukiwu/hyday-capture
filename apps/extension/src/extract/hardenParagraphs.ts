@@ -73,11 +73,14 @@ function markPreWrapNewlines(doc: Document, undos: (() => void)[]): void {
 }
 
 function markBrRuns(doc: Document, undos: (() => void)[]): void {
-  const brs = Array.from(doc.body.querySelectorAll('br'))
+  // 改動頁面之前先判斷完，邊改邊讀樣式時，每次都要重新計算
+  const brs = Array.from(doc.body.querySelectorAll('br')).filter(
+    (br) => !isInsideBlockSafeAncestor(br) && !isEditable(br),
+  )
   const consumed = new Set<Element>()
 
   for (const br of brs) {
-    if (consumed.has(br) || isInsideBlockSafeAncestor(br) || isEditable(br)) continue
+    if (consumed.has(br)) continue
 
     // 收下這顆與它後面連續的 br（中間只有空白文字節點也算連續）。
     // nodeType 用數值不用 Node.TEXT_NODE 這種全域常數，少一層環境相依
