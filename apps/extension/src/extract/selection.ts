@@ -63,8 +63,8 @@ function markFor(el: Element, range: Range, view: Window): string | undefined {
 function lineMark(el: Element, display: string, view: Window): 'block' | 'gap' | undefined {
   if (!INLINE_TAG.test(el.tagName) || !LINE_DISPLAY.test(display) || el.parentElement?.closest(`${FORMULA}, code`)) return undefined
   // 不佔版面或浮動的元素，例如給輔助工具讀的公式與首字放大，不會讓前後文字分行
-  const { position, cssFloat } = view.getComputedStyle(el)
-  if (/absolute|fixed/.test(position) || /left|right/.test(cssFloat)) return undefined
+  const style = view.getComputedStyle(el)
+  if (/absolute|fixed/.test(style.position) || /left|right/.test(style.getPropertyValue('float'))) return undefined
   const parent = el.parentElement && view.getComputedStyle(el.parentElement)
   const sideBySide = parent && (/grid/.test(parent.display) || (/flex/.test(parent.display) && !parent.flexDirection.startsWith('column')))
   return sideBySide || el.parentElement?.closest(SINGLE_LINE) ? 'gap' : 'block'
