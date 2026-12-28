@@ -9,7 +9,7 @@ import { normalizeExtractedMarkdown } from './contentExtraction'
 import { preservesNewlines } from './hardenParagraphs'
 import { splitLineBreaks } from './htmlBlocks'
 import { markdownFrom } from './markdownConverter'
-import type { Page } from './source'
+import type { Page, Source } from './source'
 
 export type ExtractedPageMetadata = Omit<ExtractedContent, 'contentMarkdown'>
 
@@ -333,7 +333,10 @@ function wholeFormulas(selected: Range): Range {
 }
 
 /** 沒有選取任何內容時回 undefined */
-export async function selectionMarkdown({ document, url }: Page): Promise<string | undefined> {
+export async function selectionMarkdown(
+  { document, url }: Page,
+  tidySource?: Source['tidySelection'],
+): Promise<string | undefined> {
   const view = document.defaultView
   const selection = view?.getSelection()
   if (!view || !selection) return undefined
@@ -347,6 +350,7 @@ export async function selectionMarkdown({ document, url }: Page): Promise<string
   detached.body.append(wrapped(copySelected(range, view, detached), range, view, detached))
   // 轉換器會重新解析一次 HTML。先解析再清理，兩邊看到的元素才會相同
   detached.body.innerHTML = detached.body.innerHTML
+  tidySource?.(detached.body, document.baseURI)
   // 相對網址以頁面的 base 為準，不一定是頁面自己的網址
   tidy(detached, document.baseURI, markFor(root, range, view) === 'pre')
   splitLineBreaks(detached)

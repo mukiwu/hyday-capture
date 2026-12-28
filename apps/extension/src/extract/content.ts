@@ -23,13 +23,21 @@ async function extract(page: Page): Promise<ExtractedContent> {
 /** 只擷取使用者在頁面上選取的內容，標題、作者與來源由來源模組提供 */
 async function extractSelection(page: Page): Promise<ExtractedContent> {
   // 先讀完選取範圍，抽取 metadata 時頁面可能會變動
-  const markdown = await selectionMarkdown(page)
+  const selection = window.getSelection()
+  const selected = {
+    range: selection?.rangeCount ? selection.getRangeAt(0).cloneRange() : undefined,
+    text: selection?.toString() ?? '',
+  }
+  const source = sourceFor(page)
+  const markdown = await selectionMarkdown(page, source.tidySelection)
   if (!markdown) {
     throw new Error('沒有選取任何內容，請先選取一段文字再擷取')
   }
-  const restoreSelection = rememberSelection(window.getSelection())
+  const restoreSelection = rememberSelection(selection)
   try {
-    const { metadata } = await sourceFor(page).extract(page)
+    const metadata = source.selectionMetadata
+      ? await source.selectionMetadata(page, selected)
+      : (await source.extract(page)).metadata
     return buildSelectionExtractedContent(markdown, metadata)
   } finally {
     restoreSelection()

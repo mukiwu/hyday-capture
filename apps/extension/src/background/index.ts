@@ -99,6 +99,7 @@ async function runCapture(plan: CapturePlan, tabId: number | undefined): Promise
       filename: result.filename,
       collided: result.collided,
       skippedImages: result.images.skipped,
+      notice: result.notice,
     })
     if (result.images.skipped > 0) {
       console.warn(`[hyday-capture] ${result.images.skipped} 張圖片未能保存，已保留原網址`)

@@ -222,6 +222,29 @@ describe('打包後的 content script', () => {
     })
   })
 
+  it('在 Reel 頁選取影片說明時記作者，選取留言時不記，外部連結還原', async () => {
+    const external = `https://l.facebook.com/l.php?u=${encodeURIComponent('https://example.com/a?12345&fbclid=x')}&h=track`
+    const story = json(reelStory({ actors: [{ name: '示範作者' }], message: { text: '示範說明 😀\n1️⃣ 第二行' } }))
+    const pick = (id: string) =>
+      extractFromPage(packaged, {
+        url: 'https://www.facebook.com/reel/42',
+        html: `<html><body>${story}<div id="caption"><div>示範說明 <img alt="😀" src="/e.png" width="16" height="16"></div><div>第二行</div></div>
+          <div id="comment">訪客的留言 <a href="${external}">範例</a></div>
+          <div role="article"><div id="short">說明</div></div></body></html>`,
+        fetch: async () => new Response('<video></video>'),
+        message: { type: 'HYDAY_EXTRACT_SELECTION' },
+        prepare: (window) => window.getSelection()!.selectAllChildren(window.document.getElementById(id)!),
+      })
+    expect(await pick('caption')).toMatchObject({ data: { author: '示範作者', url: 'https://www.facebook.com/reel/42' } })
+    // 很短的留言剛好出現在說明裡
+    expect(await pick('short')).not.toHaveProperty('data.author', '示範作者')
+    const comment = await pick('comment')
+    expect(comment).toMatchObject({
+      data: { title: '訪客的留言 範例', contentMarkdown: '訪客的留言 [範例](https://example.com/a?12345)' },
+    })
+    expect(comment).not.toHaveProperty('data.author', '示範作者')
+  })
+
   it('Reel 的 script 沒有內容時，改讀畫面上的卡片', async () => {
     const response = await extractFromPage(packaged, {
       url: 'https://www.facebook.com/reel/42',
@@ -267,6 +290,74 @@ describe('打包後的 content script', () => {
     if (!response.ok) throw new Error(response.error)
     expect(response.data.contentMarkdown).toContain('主題內文')
     expect(response.data.contentMarkdown).not.toMatch(/youtube|!\[|<iframe/)
+  })
+
+  const facebookFeed = (first: string, second: string) =>
+    [first, second]
+      .map(
+        (name) => `<div role="article"><div data-ad-rendering-role="profile_name"><h3><a href="/${name}">${name}</a></h3></div>
+          <a href="https://www.facebook.com/${name}/posts/pfbid${name}">1 小時</a>
+          <div data-ad-rendering-role="story_message"><div dir="auto" id="${name}">${name} 的內文</div></div></div>`,
+      )
+      .join('')
+
+  it('Facebook 找不到貼文時請使用者改用選取，不存整頁內容', async () => {
+    const response = await extractFromPage(packaged, {
+      url: 'https://www.facebook.com/demo.page',
+      html: '<html><body><div role="main"><p>很長的介面文字</p></div></body></html>',
+      fetch: async () => new Response(''),
+    })
+    expect(response).toEqual({
+      ok: false,
+      error: '找不到可擷取的 Facebook 貼文，請將貼文捲動到畫面中央，或先選取文字，再以右鍵選單擷取選取內容',
+    })
+  })
+
+  it('Facebook 擷取選取內容時，作者與來源取自選取位置所在的貼文', async () => {
+    const response = await extractFromPage(packaged, {
+      url: 'https://www.facebook.com/',
+      html: `<html><head><title>Facebook</title></head><body><div role="main">${facebookFeed('first', 'second')}</div></body></html>`,
+      fetch: async () => new Response(''),
+      message: { type: 'HYDAY_EXTRACT_SELECTION' },
+      prepare: (window) => window.getSelection()!.selectAllChildren(window.document.getElementById('second')!),
+    })
+    expect(response).toMatchObject({
+      ok: true,
+      data: {
+        contentMarkdown: 'second 的內文',
+        author: 'second',
+        url: 'https://www.facebook.com/second/posts/pfbidsecond',
+      },
+    })
+  })
+
+  it('Facebook 選取內容的外部連結還原成原網址，站內連結與按鈕不留追蹤網址', async () => {
+    const external = `https://l.facebook.com/l.php?u=${encodeURIComponent('https://example.com/a?fbclid=x')}&h=track`
+    const response = await extractFromPage(packaged, {
+      url: 'https://www.facebook.com/demo.page?__tn__=x',
+      html: `<html><body><p id="text"><a href="/hashtag/demo?__cft__=x">#示範</a> 參考 <a href="${external}">範例</a><span role="button">查看更多</span></p></body></html>`,
+      fetch: async () => new Response(''),
+      message: { type: 'HYDAY_EXTRACT_SELECTION' },
+      prepare: (window) => window.getSelection()!.selectAllChildren(window.document.getElementById('text')!),
+    })
+    expect(response).toMatchObject({
+      ok: true,
+      data: {
+        contentMarkdown: expect.stringMatching(/^\\?#示範 參考 \[範例\]\(https:\/\/example\.com\/a\)$/),
+        url: 'https://www.facebook.com/demo.page',
+      },
+    })
+  })
+
+  it('Facebook 頁面沒有貼文時，仍可擷取選取內容', async () => {
+    const response = await extractFromPage(packaged, {
+      url: 'https://www.facebook.com/demo.page',
+      html: '<html><head><title>示範頁面</title></head><body><p id="text">選取的文字</p></body></html>',
+      fetch: async () => new Response(''),
+      message: { type: 'HYDAY_EXTRACT_SELECTION' },
+      prepare: (window) => window.getSelection()!.selectAllChildren(window.document.getElementById('text')!),
+    })
+    expect(response).toMatchObject({ ok: true, data: { contentMarkdown: '選取的文字', title: '示範頁面' } })
   })
 
   describe('頁面上有使用者可以編輯的內容', () => {
