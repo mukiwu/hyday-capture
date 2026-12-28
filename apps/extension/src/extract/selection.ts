@@ -33,13 +33,17 @@ const FORMULA = '.katex, mjx-container'
 const CODE_BLOCK = 'pre, .cm-content'
 /** 轉換器會轉成網址或嵌入語法的影片與貼文，其他 iframe 改成連結 */
 const EMBED_HOST = /(^|\.)(youtube(-nocookie)?\.com|youtu\.be|twitter\.com|x\.com)$/i
+/** 本來不分行的標籤，含自訂元素 */
+const INLINE_TAG = /^(A|ABBR|B|BUTTON|CITE|EM|FONT|I|LABEL|MARK|Q|S|SMALL|SPAN|STRONG|TIME|U)$|-/
+/** 在 Markdown 中只能寫成一行的內容 */
+const SINGLE_LINE = 'a, h1, h2, h3, h4, h5, h6, td, th, strong, b, em, i'
 const LINE_DISPLAY = /^(block|flex|grid|table-row|list-item)$/
 /** 轉換器會移除開頭的一級標題，先放一段文字擋在前面 */
 const LEAD = 'HYDAYSELECTIONSTART'
 
 function markFor(el: Element, range: Range, view: Window): string | undefined {
   // 數學式的原始寫法一定不顯示、也不能選取，但要靠它轉成公式
-  if (el.closest('math')) return undefined
+  if (el.parentElement?.closest('math')) return undefined
   // 影片的來源網址本來就不顯示，看影片本身是否看得見
   if (el.tagName === 'SOURCE') return undefined
   const { display, visibility, userSelect, contentVisibility } = view.getComputedStyle(el)
@@ -51,7 +55,19 @@ function markFor(el: Element, range: Range, view: Window): string | undefined {
   if (el.tagName === 'IMG') return imageMark(el as HTMLImageElement)
   if (el.tagName === 'OL') return `start:${firstNumber(el as HTMLOListElement, range)}`
   if (el.closest(CODE_BLOCK)) return !el.matches(CODE_BLOCK) && LINE_DISPLAY.test(display) ? 'line' : undefined
-  return preservesNewlines(el) && !el.closest('code') ? 'pre' : undefined
+  const marks = [preservesNewlines(el) && !el.closest('code') && 'pre', lineMark(el, display, view)]
+  return marks.filter(Boolean).join(' ') || undefined
+}
+
+/** 靠樣式分行或分欄的行內元素，複製後失去樣式，前後的文字會黏在一起 */
+function lineMark(el: Element, display: string, view: Window): 'block' | 'gap' | undefined {
+  if (!INLINE_TAG.test(el.tagName) || !LINE_DISPLAY.test(display) || el.parentElement?.closest(`${FORMULA}, code`)) return undefined
+  // 不佔版面或浮動的元素，例如給輔助工具讀的公式與首字放大，不會讓前後文字分行
+  const style = view.getComputedStyle(el)
+  if (/absolute|fixed/.test(style.position) || /left|right/.test(style.getPropertyValue('float'))) return undefined
+  const parent = el.parentElement && view.getComputedStyle(el.parentElement)
+  const sideBySide = parent && (/grid/.test(parent.display) || (/flex/.test(parent.display) && !parent.flexDirection.startsWith('column')))
+  return sideBySide || el.parentElement?.closest(SINGLE_LINE) ? 'gap' : 'block'
 }
 
 /** 複製之後讀不到實際載入的圖片網址，先記下來 */
@@ -214,6 +230,15 @@ function tidy(doc: Document, pageUrl: string, preserveNewlines: boolean): void {
   }
   // iframe 裡的文字輸出成 HTML 時不跳脫，轉換器再解析時會變成真的標籤
   for (const frame of doc.querySelectorAll('iframe')) frame.replaceChildren()
+  for (const el of doc.querySelectorAll(`[${MARK}~="gap"]`)) {
+    el.before(' ')
+    el.after(' ')
+  }
+  for (const el of doc.querySelectorAll(`[${MARK}~="block"]`)) {
+    const line = doc.createElement('div')
+    el.replaceWith(line)
+    line.append(el)
+  }
   for (const img of doc.querySelectorAll('img')) tidyImage(img, pageUrl)
   for (const a of doc.querySelectorAll('a')) {
     const url = webUrl(a.getAttribute('href'), pageUrl, /^(https?|mailto):$/)
@@ -259,7 +284,7 @@ function tidy(doc: Document, pageUrl: string, preserveNewlines: boolean): void {
     pre.append(code)
     block.replaceWith(pre)
   }
-  const blocks = preserveNewlines ? [doc.body] : doc.querySelectorAll(`[${MARK}="pre"]`)
+  const blocks = preserveNewlines ? [doc.body] : doc.querySelectorAll(`[${MARK}~="pre"]`)
   for (const text of Array.from(blocks).flatMap((block) => textNodes(block))) {
     const lines = text.data.split(/\n+/)
     if (lines.length > 1 && !text.parentElement?.closest('pre')) {
@@ -348,7 +373,8 @@ export async function selectionMarkdown({ document, url }: Page): Promise<string
   detached.body.append(wrapped(copySelected(range, view, detached), range, view, detached))
   // 轉換器會重新解析一次 HTML。先解析再清理，兩邊看到的元素才會相同
   detached.body.innerHTML = detached.body.innerHTML
-  tidy(detached, url, markFor(root, range, view) === 'pre')
+  // 相對網址以頁面的 base 為準，不一定是頁面自己的網址
+  tidy(detached, document.baseURI, preservesNewlines(root) && !root.closest(`${CODE_BLOCK}, code`))
   hardenParagraphs(detached)
 
   const toMarkdown = await loadMarkdownConverter()
