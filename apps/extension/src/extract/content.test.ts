@@ -182,4 +182,17 @@ describe('打包後的 content script', () => {
     expect(response.data.contentMarkdown).toContain('主題內文')
     expect(response.data.contentMarkdown).not.toMatch(/youtube|!\[|<iframe/)
   })
+
+  it('文章裡有網址無效的嵌入時，照常擷取文章', async () => {
+    const paragraph = '<p>這是示範文章的段落，用來讓擷取器判斷正文範圍，內容足夠長才會被當成文章。</p>'.repeat(6)
+    const response = await extractFromPage(packaged, {
+      url: 'https://example.com/post',
+      html: `<html><head><title>示範文章</title></head><body><article><h1>示範文章</h1>${paragraph}
+        <iframe src="https://"></iframe><iframe src="//www.youtube.com/embed/videoseries?list=PLdemo"></iframe>${paragraph}</article></body></html>`,
+      fetch: async () => new Response(''),
+    })
+    if (!response.ok) throw new Error(response.error)
+    expect(response.data.contentMarkdown).toContain('這是示範文章的段落')
+    expect(response.data.contentMarkdown).not.toContain('videoseries')
+  })
 })

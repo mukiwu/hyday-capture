@@ -15,7 +15,7 @@ export function withoutCollectionEmbeds(html: string): string {
   const page = new DOMParser().parseFromString(html, 'text/html')
   const embeds = Array.from(page.querySelectorAll('iframe')).filter((iframe) =>
     [iframe.getAttribute('src'), iframe.getAttribute('data-src')].some(
-      (src) => src && youtubeCollectionKind(new URL(src, 'https://www.youtube.com').href),
+      (src) => src && youtubeCollectionKind(src.replace(/^\/\//, 'https://')),
     ),
   )
   if (embeds.length === 0) return html
