@@ -75,7 +75,7 @@ export const substackPodcastSource: Source = {
     const { metadata } = await articleSource.extract(page)
     const notes = await showNotes(page)
     // 頁面說明就是副標題；作者沒有寫副標題時是節目說明的開頭，不重複存
-    const subtitle = oneLine(metadata.description)
+    const subtitle = oneLine(metadata.description).replace(/^(Listen|Watch) now( \([^)]*\))? \| /, '')
     const repeated = compact(notes.text).startsWith(compact(subtitle.replace(/(…|\.\.\.)$/, '')))
     const blocks = [
       subtitle && !repeated ? await heading(subtitle, page) : '',
