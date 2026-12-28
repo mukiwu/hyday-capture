@@ -2,12 +2,11 @@
  * 把使用者選取的範圍轉成 Markdown，保留連結、粗體、清單、程式碼與圖片。
  *
  * 看不看得見、換行算不算分段，只有原頁面的樣式知道，複製出來的片段沒有樣式，
- * 所以先在原頁面加上標記屬性，複製後立刻還原。不動文字節點，否則使用者的選取範圍會跑掉
+ * 所以邊複製邊把這些資訊記在複本上
  */
 import type { ExtractedContent } from '@hyday-capture/organize-engine'
 import { normalizeExtractedMarkdown } from './contentExtraction'
-import { isEditable } from './editable'
-import { hardenParagraphs } from './hardenParagraphs'
+import { hardenParagraphs, preservesNewlines } from './hardenParagraphs'
 import { loadMarkdownConverter } from './markdownConverter'
 import type { Page } from './source'
 import { withoutCollectionEmbeds } from './youtubeCollection'
@@ -20,7 +19,7 @@ const MAX_ICON_WIDTH = 50
 const KEPT_ATTRIBUTES = new Set([
   'href', 'src', 'alt', 'colspan', 'rowspan', 'start', 'controls',
   // 數學式的原始寫法
-  'alttext', 'encoding',
+  'alttext', 'encoding', 'display',
 ])
 /** 只選到內部時，要連外層一起帶上，才看得出是清單、表格或強調的文字 */
 const WRAPPERS = 'ul, ol, table, thead, tbody, tr, a, strong, b, em, i, code, del, s'
@@ -41,9 +40,7 @@ const LEAD = 'HYDAYSELECTIONSTART'
 function markFor(el: Element, range: Range, view: Window): string | undefined {
   // 數學式的原始寫法一定不顯示、也不能選取，但要靠它轉成公式
   if (el.closest('math')) return undefined
-  // 編輯器會把屬性變動當成使用者輸入
-  if (isEditable(el)) return undefined
-  const { display, visibility, userSelect, whiteSpace, contentVisibility } = view.getComputedStyle(el)
+  const { display, visibility, userSelect, contentVisibility } = view.getComputedStyle(el)
   // 收合的區塊內 display 仍是 block，要靠 checkVisibility；display: contents 沒有自己的方框，不算看不見
   if (display === 'none' || contentVisibility === 'hidden' || (display !== 'contents' && el.checkVisibility?.() === false)) return 'skip'
   // 內層可以重新設為看得見或可選取，所以只略過自己的文字
@@ -52,7 +49,7 @@ function markFor(el: Element, range: Range, view: Window): string | undefined {
   if (el.tagName === 'IMG') return imageMark(el as HTMLImageElement)
   if (el.tagName === 'OL') return `start:${firstNumber(el as HTMLOListElement, range)}`
   if (el.closest(CODE_BLOCK)) return !el.matches(CODE_BLOCK) && LINE_DISPLAY.test(display) ? 'line' : undefined
-  return whiteSpace.startsWith('pre') && !el.closest('code') ? 'pre' : undefined
+  return preservesNewlines(el) && !el.closest('code') ? 'pre' : undefined
 }
 
 /** 複製之後讀不到實際載入的圖片網址，先記下來 */
@@ -71,22 +68,30 @@ function firstNumber(list: HTMLOListElement, range: Range): number {
   return Number(list.getAttribute('start') ?? 1) + Math.max(0, items.findIndex((li) => range.intersectsNode(li)))
 }
 
-function cloneMarked(range: Range, view: Window): DocumentFragment {
-  const root = elementOf(range.commonAncestorContainer)
-  const marked: Element[] = []
-  // 表單欄位的名稱會蓋掉同名的方法，直接使用原型上的
-  const { setAttribute, removeAttribute } = Element.prototype
-  try {
-    for (const el of [root, ...root.querySelectorAll('*')]) {
-      const mark = range.intersectsNode(el) && markFor(el, range, view)
-      if (!mark) continue
-      marked.push(el)
-      setAttribute.call(el, MARK, mark)
+/**
+ * 複製選取的部分，同時在複本上標記原頁面才知道的事。完全不動原頁面：
+ * 編輯器會把任何變動當成使用者輸入
+ */
+function copySelected(range: Range, view: Window, doc: Document): DocumentFragment {
+  const copy = (node: Node): Node | undefined => {
+    if (!range.intersectsNode(node)) return undefined
+    if (node.nodeType === 3) {
+      const start = node === range.startContainer ? range.startOffset : 0
+      const end = node === range.endContainer ? range.endOffset : undefined
+      return doc.createTextNode((node as Text).data.slice(start, end))
     }
-    return range.cloneContents()
-  } finally {
-    for (const el of marked) removeAttribute.call(el, MARK)
+    if (node.nodeType !== 1) return undefined
+    const el = doc.importNode(node, false) as Element
+    const mark = markFor(node as Element, range, view)
+    if (mark) el.setAttribute(MARK, mark)
+    if (mark !== 'skip') el.append(...copyChildren(node))
+    return el
   }
+  const copyChildren = (node: Node) => Array.from(node.childNodes, copy).filter((child) => child !== undefined)
+
+  const content = doc.createDocumentFragment()
+  content.append(...copyChildren(elementOf(range.commonAncestorContainer)))
+  return content
 }
 
 function elementOf(node: Node): Element {
@@ -100,9 +105,8 @@ function languageClass(pre: Element): string {
 }
 
 /** 選取範圍完全在清單、表格、程式碼或強調的文字裡面時，補回複製時不會帶到的外層 */
-function wrapped(content: DocumentFragment, range: Range, view: Window): Node {
+function wrapped(content: DocumentFragment, range: Range, view: Window, doc: Document): Node {
   const start = elementOf(range.commonAncestorContainer)
-  const doc = view.document
   const pre = start.closest(CODE_BLOCK)
   if (pre) {
     const code = doc.createElement('code')
@@ -115,7 +119,7 @@ function wrapped(content: DocumentFragment, range: Range, view: Window): Node {
   let node: Node = content
   for (let el: Element | null = start; el; el = el.parentElement) {
     if (el.matches(WRAPPERS)) {
-      const outer = el.cloneNode(false) as Element
+      const outer = doc.importNode(el, false) as Element
       if (el.tagName === 'OL') outer.setAttribute('start', String(firstNumber(el as HTMLOListElement, range)))
       outer.append(node)
       node = outer
@@ -152,12 +156,18 @@ function isCodeLine(el: Element): boolean {
   return el.getAttribute?.(MARK) === 'line' || Boolean(el.matches?.('.cm-line'))
 }
 
+/** 名次、年份這類一般資料也是數字，所以要有行號的標示才算 */
+function isLineNumber(cell: Element): boolean {
+  const names = [cell, cell.firstElementChild].map((el) => el?.getAttribute('class') ?? '').join(' ')
+  return cell.hasAttribute('data-line-number') || /gutter|blob-num|line-?(no|num)|hljs-ln/i.test(names)
+}
+
 /** 以表格排版行號的程式碼，例如 GitHub Gist 與 Hexo 部落格。不是的話回 undefined */
 function codeTableText(table: Element): string | undefined {
   const rows = Array.from(table.querySelectorAll('tr'), (row) => Array.from(row.children))
   const isCode = (cell: Element | undefined) =>
     cell?.getAttribute(MARK) === 'pre' || (cell?.children.length === 1 && cell.firstElementChild?.tagName === 'PRE')
-  const numbered = rows.some((cells) => cells.length > 1)
+  const numbered = rows.some((cells) => cells.slice(0, -1).some(isLineNumber))
   const onlyCode = rows.every(
     (cells) => isCode(cells.at(-1)) && cells.slice(0, -1).every((cell) => /^[\d\s]*$/.test(cell.textContent ?? '')),
   )
@@ -298,7 +308,7 @@ export async function selectionMarkdown({ document, url }: Page): Promise<string
 
   const root = elementOf(range.commonAncestorContainer)
   const detached = document.implementation.createHTMLDocument()
-  detached.body.append(detached.importNode(wrapped(cloneMarked(range, view), range, view), true))
+  detached.body.append(wrapped(copySelected(range, view, detached), range, view, detached))
   tidy(detached, url, markFor(root, range, view) === 'pre')
   hardenParagraphs(detached)
 
