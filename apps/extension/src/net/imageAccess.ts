@@ -6,27 +6,26 @@
  */
 import { getDomain } from 'tldts'
 
-/** 本機與區域網路的主機名稱，寫成 declarativeNetRequest 也支援的語法。網址先經過 URL 正規化，不必處理其他進位的 IP */
-const LOCAL_HOSTS = [
+/** 本機與區域網路使用的網域，包含它們的子網域 */
+export const LOCAL_DOMAINS = ['localhost', 'localdomain', 'local', 'internal', 'intranet', 'lan', 'corp', 'home', 'home.arpa']
+
+/**
+ * 本機與區域網路的 IP。寫成 declarativeNetRequest 也支援的語法，Chrome 限制每條的大小，太長時整組規則都會失效。
+ * 網址先經過 URL 正規化，不必處理其他進位的 IP
+ */
+export const LOCAL_URL_REGEXES = [
   '(?:0|10|127)(?:\\.\\d+){3}|192\\.168(?:\\.\\d+){2}|172\\.(?:1[6-9]|2\\d|3[01])(?:\\.\\d+){2}|169\\.254(?:\\.\\d+){2}',
   '100\\.(?:6[4-9]|[7-9]\\d|1[01]\\d|12[0-7])(?:\\.\\d+){2}',
   // 沒有點的名稱只有區域網路認得
-  '[^.:/@\\[\\]]+|(?:[^/@]+\\.)?(?:localhost|localdomain|local|internal|intranet|lan|corp|home|home\\.arpa)',
+  '[^.:/@\\[\\]]+',
   // 公開的 IPv6 都是 2 或 3 開頭的四位數
   '\\[(?:[^23\\]][^\\]]*|[23][0-9a-f]{0,2}:[^\\]]*)\\]',
-]
-
-const urlRegex = (host: string) => `^https?://(?:[^/?#@]*@)?(?:${host})\\.?(?::\\d+)?/`
-export const LOCAL_URL_REGEXES = LOCAL_HOSTS.map(urlRegex)
+].map((host) => `^https?://(?:[^/?#@]*@)?(?:${host})\\.?(?::\\d+)?/`)
 const LOCAL_URLS = LOCAL_URL_REGEXES.map((regex) => new RegExp(regex))
 
 export function isLocalUrl(url: URL): boolean {
-  return LOCAL_URLS.some((regex) => regex.test(url.href))
-}
-
-/** 只比對這個主機的網址 */
-export function hostUrlRegex({ hostname }: URL): string {
-  return urlRegex(hostname.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+  const host = url.hostname.replace(/\.$/, '')
+  return LOCAL_DOMAINS.some((domain) => host === domain || host.endsWith(`.${domain}`)) || LOCAL_URLS.some((regex) => regex.test(url.href))
 }
 
 /** 同一個服務放圖片的其他網域，一律寫出完整的主機名稱 */

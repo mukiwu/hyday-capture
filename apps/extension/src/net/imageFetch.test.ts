@@ -167,12 +167,15 @@ describe('圖片要登入才給的情境', () => {
     for (const { condition } of rules) {
       expect(condition).toMatchObject({ initiatorDomains: ['hyday-capture-test'], tabIds: [-1], resourceTypes: ['xmlhttprequest'] })
     }
+    const matches = ({ regexFilter, requestDomains }: chrome.declarativeNetRequest.RuleCondition, url: string) =>
+      regexFilter ? new RegExp(regexFilter).test(url) : requestDomains!.some((domain) => `.${new URL(url).hostname}`.endsWith(`.${domain}`))
     const winner = (url: string) =>
       rules
-        .filter(({ action, condition }) => action.type !== 'modifyHeaders' && new RegExp(condition.regexFilter!).test(url))
+        .filter(({ action, condition }) => action.type !== 'modifyHeaders' && matches(condition, url))
         .sort((a, b) => b.priority! - a.priority!)[0]?.action.type
     expect(winner('http://127.0.0.1/a.png')).toBe('block')
     expect(winner('http://192.168.1.6/a.png')).toBe('block')
+    expect(winner('http://nas.local/a.png')).toBe('block')
     expect(winner('http://192.168.1.5/b.png')).toBe('allow')
     expect(winner('https://example.com/a.png')).toBeUndefined()
 

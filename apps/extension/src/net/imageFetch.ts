@@ -8,7 +8,7 @@
  * 訊息通道只能帶 JSON，所以位元組用 base64 過橋。
  */
 
-import { hostUrlRegex, isLocalUrl, LOCAL_URL_REGEXES, loginDomains } from './imageAccess'
+import { isLocalUrl, LOCAL_DOMAINS, LOCAL_URL_REGEXES, loginDomains } from './imageAccess'
 
 export const FETCH_IMAGE_MESSAGE = 'HYDAY_FETCH_IMAGE'
 
@@ -46,7 +46,7 @@ function webUrl(url: string | undefined): URL | undefined {
   }
 }
 
-const RULE_IDS = [40_000, 40_001, 40_002, 40_003, 40_004, 40_005, 40_006]
+const RULE_IDS = Array.from({ length: 10 }, (_, i) => 40_000 + i)
 
 /**
  * 只在下載一張圖的期間生效，而且只影響本擴充功能沒有分頁的請求，也就是 service worker 自己的下載。
@@ -59,10 +59,11 @@ function downloadRules(image: URL, page: URL | undefined): chrome.declarativeNet
     resourceTypes: ['xmlhttprequest' as chrome.declarativeNetRequest.ResourceType],
     tabIds: [chrome.tabs.TAB_ID_NONE],
   }
-  const rules: Omit<Rule, 'id'>[] = LOCAL_URL_REGEXES.map((regexFilter) => ({
+  const local = [{ requestDomains: LOCAL_DOMAINS }, ...LOCAL_URL_REGEXES.map((regexFilter) => ({ regexFilter }))]
+  const rules: Omit<Rule, 'id'>[] = local.map((condition) => ({
     priority: 1,
     action: { type: 'block' as chrome.declarativeNetRequest.RuleActionType },
-    condition: { ...ownDownloads, regexFilter },
+    condition: { ...ownDownloads, ...condition },
   }))
   if (!page) return withIds(rules)
   // 使用者擷取的網頁本身就在這個位址時，圖片照常下載
@@ -70,7 +71,7 @@ function downloadRules(image: URL, page: URL | undefined): chrome.declarativeNet
     rules.push({
       priority: 2,
       action: { type: 'allow' as chrome.declarativeNetRequest.RuleActionType },
-      condition: { ...ownDownloads, regexFilter: hostUrlRegex(page) },
+      condition: { ...ownDownloads, requestDomains: [page.hostname] },
     })
   }
   // 有些 CDN（少數派實測）拒絕沒有來源的下載。Fetch API 不能直接設定 Referer，只能用規則
@@ -86,7 +87,7 @@ function downloadRules(image: URL, page: URL | undefined): chrome.declarativeNet
         },
       ],
     },
-    condition: { ...ownDownloads, regexFilter: hostUrlRegex(image) },
+    condition: { ...ownDownloads, requestDomains: [image.hostname] },
   })
   const domains = loginDomains(image, page)
   if (domains.length > 0) {
