@@ -98,8 +98,8 @@ function installChrome(activeUrl: string): void {
     },
     // 依打包後的權限提供，少了權限時和真實瀏覽器一樣無法載入
     scripting: manifest.permissions.includes('scripting') && {
-      executeScript: async ({ target, files, func }: { target: { tabId: number }; files?: string[]; func?: () => number }) => {
-        if (func) return [{ result: html.length }]
+      executeScript: async ({ target, files, func }: { target: { tabId: number }; files?: string[]; func?: () => string }) => {
+        if (func) return [{ result: html.replace(/<[^>]+>/g, '').trim() }]
         expect(files).toEqual([CONTENT_SCRIPT_FILE])
         if (restricted) throw new Error(restricted)
         injected.add(target.tabId)
@@ -262,12 +262,12 @@ it.each([
   expect(files.size).toBe(0)
 })
 
-it('右鍵擷取的連結載入後才顯示正文時，等正文出現再擷取', async () => {
-  html = '<html><body></body></html>'
+it.each(['', '載入中請稍候'])('右鍵擷取的連結先顯示「%s」時，等正文出現再擷取', async (loading) => {
+  html = `<html><body>${loading}</body></html>`
   const readable = articleHtml
   const result = entries['右鍵擷取連結']!('https://example.com/post')
   await vi.waitFor(() => expect(openedTabs).toHaveLength(1))
-  setTimeout(() => (html = readable), 200)
+  setTimeout(() => (html = readable), 1_200)
   expect(await result).toBeUndefined()
   expect([...files.values()].join()).toContain('中段文字')
 })

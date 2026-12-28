@@ -153,9 +153,10 @@ async function resolveVaultDirWithoutPrompt(): Promise<FileSystemDirectoryHandle
   return dir
 }
 
-/** 兩次檢查之間文字沒有增加，視為顯示完成 */
+/** 文字連續三次檢查都沒有變化，視為顯示完成 */
+const CONTENT_SETTLED_CHECKS = 3
 const CONTENT_CHECK_INTERVAL_MS = 500
-const CONTENT_SETTLE_LIMIT_MS = 5_000
+const CONTENT_SETTLE_LIMIT_MS = 8_000
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
@@ -192,18 +193,26 @@ function waitForTabComplete(tabId: number, timeoutMs = 15000): Promise<void> {
 }
 
 /**
- * 許多網頁載入完成後才以程式顯示正文或轉址，等文字不再增加才擷取。
+ * 許多網頁載入完成後才以程式顯示正文或轉址，等文字一段時間沒有變化才擷取。
+ * 背景分頁的計時器會被瀏覽器放慢，載入中的說明文字可能停留一秒以上。
  * 讀不到頁面時不處理，由擷取時說明原因
  */
 async function waitForContent(tabId: number): Promise<void> {
   const deadline = Date.now() + CONTENT_SETTLE_LIMIT_MS
-  let previous = 0
+  let previous: string | undefined
+  let unchanged = 0
   while (Date.now() < deadline) {
-    const length = await chrome.scripting
-      .executeScript({ target: { tabId }, func: () => document.body?.innerText.trim().length ?? 0 })
-      .then(([frame]) => frame?.result ?? 0, () => undefined)
-    if (length === undefined || (length > 0 && length === previous)) return
-    previous = length
+    // 轉址後的頁面可能一直載不完，載入程式會跟著等，所以要另外計時
+    const text = await Promise.race([
+      chrome.scripting
+        .executeScript({ target: { tabId }, func: () => document.body?.innerText.trim() ?? '' })
+        .then(([frame]) => frame?.result ?? '', () => undefined),
+      delay(deadline - Date.now()).then(() => undefined),
+    ])
+    if (text === undefined) return
+    unchanged = text && text === previous ? unchanged + 1 : 0
+    if (unchanged === CONTENT_SETTLED_CHECKS) return
+    previous = text
     await delay(CONTENT_CHECK_INTERVAL_MS)
   }
 }
