@@ -3,7 +3,7 @@
  * Defuddle 需要 live DOM，所以只能在頁面 context 執行，這是瀏覽器專屬的薄 adapter。
  * Defuddle 以動態 import 延後載入，平常不擷取時不拖慢頁面。
  */
-import { parseYouTubeUrl, type ExtractedContent } from '@hyday-capture/organize-engine'
+import { parseYouTubeUrl, youtubeCollectionKind, type ExtractedContent } from '@hyday-capture/organize-engine'
 import { hardenParagraphs } from './hardenParagraphs'
 import { markPostBoundary } from './postBoundary'
 import { parseWithBoundaryFallback } from './boundaryFallback'
@@ -18,7 +18,7 @@ import {
 } from './notionPage'
 import { loadMarkdownConverter } from './markdownConverter'
 import { parseWithDefuddle } from './defuddle'
-import { skipCollectionEmbeds, unsupportedPageMessage } from './youtubeCollection'
+import { UNSUPPORTED_COLLECTION } from './youtubeCollection'
 import {
   extractFacebookVideo,
   facebookVideoMarkdown,
@@ -139,14 +139,12 @@ async function parseNativePage(): Promise<ParsedPage> {
   // 邊界是啟發式、會誤判，parseWithBoundaryFallback 保證誤判最壞只退回原生抽取，
   // 不會讓抽得到的頁面變成抽不到，見 boundaryFallback
   const boundary = markPostBoundary(document, location.href)
-  const restoreEmbeds = skipCollectionEmbeds(document)
   let result: Awaited<ReturnType<typeof parseWithDefuddle>>
   try {
     result = await parseWithBoundaryFallback(boundary.selector, (contentSelector) =>
       parseWithDefuddle(document, { url: location.href, contentSelector }),
     )
   } finally {
-    restoreEmbeds()
     boundary.restore()
     restoreDom()
   }
@@ -193,8 +191,8 @@ async function youtubeTranscriptMarkdown(): Promise<string | undefined> {
 }
 
 async function parsePage(): Promise<ParsedPage> {
-  const unsupported = unsupportedPageMessage(location.href)
-  if (unsupported) throw new Error(unsupported)
+  const collection = youtubeCollectionKind(location.href)
+  if (collection) throw new Error(UNSUPPORTED_COLLECTION[collection])
 
   const youtube = parseYouTubeUrl(location.href)
   if (youtube) {

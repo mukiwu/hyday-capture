@@ -23,10 +23,17 @@ const VIDEO_IN_LIST = 'https://www.youtube.com/watch?v=aR97E7aKEgg&list=PLdemo&i
 const PLAYLIST_MESSAGE = '不支援擷取整份播放清單，請開啟單支影片後再擷取'
 const LIVE_MESSAGE = '不支援擷取頻道直播，請開啟單支影片後再擷取'
 
-const html = `<html><head><title>示範頁面 - YouTube</title></head><body>
+const youtubeHtml = `<html><head><title>示範頁面 - YouTube</title></head><body>
   <p id="text">示範文字</p><img src="https://i.ytimg.com/vi/aR97E7aKEgg/hq720.jpg"></body></html>`
 
-let files: string[]
+const paragraph = '<p>這是示範文章的段落，用來讓擷取器判斷正文範圍，內容足夠長才會被當成文章。</p>'.repeat(6)
+const articleHtml = `<html><head><title>示範文章</title></head><body><article><h1>示範文章</h1>${paragraph}
+  <iframe src="https://www.youtube.com/embed/videoseries?list=PLdemo"></iframe><p id="text">中段文字</p>${paragraph}</article></body></html>`
+
+let html: string
+/** 右鍵擷取連結時，分頁載入後轉到的網址 */
+let redirect: string | undefined
+let files: Map<string, string>
 let fetched: string[]
 let openedTabs: string[]
 let popupWindow: Window | undefined
@@ -41,8 +48,13 @@ function vault(): FileSystemDirectoryHandle {
     values: async function* () {},
     getFileHandle: async (name: string, options?: { create?: boolean }) => {
       if (!options?.create) throw new DOMException('missing', 'NotFoundError')
-      files.push(name)
-      return { createWritable: async () => ({ write: async () => {}, close: async () => {} }) }
+      files.set(name, '')
+      return {
+        createWritable: async () => ({
+          write: async (content: string) => void files.set(name, content),
+          close: async () => {},
+        }),
+      }
     },
   }
   return handle as unknown as FileSystemDirectoryHandle
@@ -50,13 +62,17 @@ function vault(): FileSystemDirectoryHandle {
 
 /** 分頁 1 是使用者正在看的頁面，右鍵擷取連結會開出分頁 2 */
 function installChrome(activeUrl: string): void {
+  vi.stubGlobal('fetch', async (url: string) => {
+    fetched.push(url)
+    return new Response('', { status: 500 })
+  })
   const tabs = new Map([[1, activeUrl]])
   const event = (key?: 'menu' | 'command') => ({
     addListener: (fn: Listener) => key && (on[key] = fn),
     removeListener: () => {},
   })
   vi.stubGlobal('chrome', {
-    runtime: { id: 'demo', getURL: () => 'chrome-extension://demo/', openOptionsPage: () => {}, onInstalled: event(), onMessage: event() },
+    runtime: { id: 'demo', getURL: () => 'chrome-extension://demo/', sendMessage: async ({ url }: { url: string }) => void fetched.push(url), openOptionsPage: () => {}, onInstalled: event(), onMessage: event() },
     contextMenus: { onClicked: event('menu') },
     commands: { onCommand: event('command') },
     action: { openPopup: async () => {}, setBadgeText: async () => {}, setBadgeBackgroundColor: async () => {} },
@@ -72,7 +88,7 @@ function installChrome(activeUrl: string): void {
       query: async () => [{ id: 1, url: activeUrl }],
       create: async ({ url }: { url: string }) => {
         openedTabs.push(url)
-        tabs.set(2, url)
+        tabs.set(2, redirect ?? url)
         return { id: 2 }
       },
       get: async () => ({ status: 'complete' }),
@@ -137,7 +153,9 @@ async function background(url: string, trigger: () => void): Promise<string | un
 beforeEach(() => {
   vi.resetModules()
   vi.spyOn(console, 'error').mockImplementation(() => {})
-  files = []
+  html = youtubeHtml
+  redirect = undefined
+  files = new Map()
   fetched = []
   openedTabs = []
   session = {}
@@ -151,23 +169,39 @@ afterEach(async () => {
   popupWindow = undefined
 })
 
-describe.each(Object.entries(entries))('從%s擷取', (_name, capture) => {
+describe.each(Object.entries(entries))('從%s擷取', (name, capture) => {
   it('整份播放清單頁擋下並說明，不寫筆記也不連線', async () => {
     expect(await capture(PLAYLIST)).toContain(PLAYLIST_MESSAGE)
-    expect(files).toEqual([])
+    expect(files.size).toBe(0)
     expect(fetched).toEqual([])
   })
 
   it('頻道直播頁擋下並說明，不寫筆記也不連線', async () => {
     expect(await capture(LIVE)).toContain(LIVE_MESSAGE)
-    expect(files).toEqual([])
+    expect(files.size).toBe(0)
     expect(fetched).toEqual([])
   })
 
   it('從清單裡打開的單支影片照常存成筆記', async () => {
     expect(await capture(VIDEO_IN_LIST)).toBeUndefined()
-    expect(files).toHaveLength(1)
+    const body = name === '右鍵擷取選取內容' ? '示範文字' : 'https://www.youtube.com/watch?v=aR97E7aKEgg'
+    expect([...files.values()].join()).toContain(`\n---\n\n${body}\n`)
   })
+})
+
+it('右鍵擷取的頻道直播連結轉到單支影片時，照常存成筆記', async () => {
+  redirect = 'https://www.youtube.com/watch?v=aR97E7aKEgg'
+  expect(await entries['右鍵擷取連結']!(LIVE)).toBeUndefined()
+  expect([...files.values()].join()).toContain('https://www.youtube.com/watch?v=aR97E7aKEgg')
+})
+
+it('文章內嵌播放清單時照常存成筆記，不計入未能保存的圖片', async () => {
+  html = articleHtml
+  expect(await entries['快捷鍵']!('https://example.com/post')).toBeUndefined()
+  expect([...files.values()].join()).toContain('中段文字')
+  expect([...files.values()].join()).not.toMatch(/youtube|iframe/)
+  expect(session[BACKGROUND_STATUS_KEY]).toMatchObject({ skippedImages: 0 })
+  expect(fetched).toEqual([])
 })
 
 it('右鍵擷取播放清單連結時不另開分頁', async () => {

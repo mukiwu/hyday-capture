@@ -146,15 +146,20 @@ describe('打包後的 content script', () => {
   })
 
   it.each([
-    ['播放清單', 'https://www.youtube.com/embed/videoseries?list=PLdemo'],
-    ['以參數指定的播放清單', 'https://www.youtube-nocookie.com/embed?listType=playlist&amp;list=PLdemo'],
-    ['頻道直播', 'https://www.youtube.com/embed/live_stream?channel=UCdemo'],
-  ])('文章內嵌%s時照常擷取文章，只略過那個嵌入', async (_name, src) => {
+    ['播放清單', '<iframe src="https://www.youtube.com/embed/videoseries?list=PLdemo"></iframe>'],
+    ['以參數指定的播放清單', '<iframe src="https://www.youtube-nocookie.com/embed?listType=playlist&amp;list=PLdemo"></iframe>'],
+    ['頻道直播', '<iframe src="https://www.youtube.com/embed/live_stream?channel=UCdemo"></iframe>'],
+    [
+      '延遲載入的播放清單',
+      '<iframe src="about:blank" data-src="https://www.youtube.com/embed/videoseries?list=PLdemo"></iframe>',
+    ],
+    ['以 lite-youtube 元件嵌入的播放清單', '<lite-youtube videoid="videoseries" params="list=PLdemo"></lite-youtube>'],
+  ])('文章內嵌%s時照常擷取文章，只略過那個嵌入', async (_name, embed) => {
     const paragraph = '<p>這是示範文章的段落，用來讓擷取器判斷正文範圍，內容足夠長才會被當成文章。</p>'.repeat(6)
     const response = await extractFromPage(packaged, {
       url: 'https://example.com/post',
       html: `<html><head><title>示範文章</title></head><body><article><h1>示範文章</h1>${paragraph}
-        <iframe src="${src}"></iframe><p>中段文字</p>
+        ${embed}<p>中段文字</p>
         <iframe src="https://www.youtube.com/embed/${VIDEO_ID}?list=PLdemo"></iframe>${paragraph}</article></body></html>`,
       fetch: async () => new Response(''),
     })
@@ -163,5 +168,18 @@ describe('打包後的 content script', () => {
     expect(markdown).toContain('中段文字')
     expect(markdown.match(/https?:\S+/g)).toEqual([`https://www.youtube.com/watch?v=${VIDEO_ID}`])
     expect(markdown).not.toMatch(/!\[|<iframe/)
+  })
+
+  it('論壇主題由站台專用擷取器處理時，同樣略過內嵌的播放清單', async () => {
+    const response = await extractFromPage(packaged, {
+      url: 'https://forum.example.com/t/demo/123',
+      html: `<html><head><title>示範主題</title><meta name="generator" content="Discourse 3.0"></head><body>
+        <div class="topic-post" data-post-number="1"><article data-post-id="1"><div class="names"><a>示範作者</a></div>
+        <div class="cooked"><p>主題內文</p><iframe src="https://www.youtube.com/embed/videoseries?list=PLdemo"></iframe></div></article></div></body></html>`,
+      fetch: async () => new Response(''),
+    })
+    if (!response.ok) throw new Error(response.error)
+    expect(response.data.contentMarkdown).toContain('主題內文')
+    expect(response.data.contentMarkdown).not.toMatch(/youtube|!\[|<iframe/)
   })
 })

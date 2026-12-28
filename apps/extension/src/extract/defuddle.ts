@@ -1,4 +1,6 @@
 import type { DefuddleOptions, DefuddleResponse } from 'defuddle/full'
+import { loadMarkdownConverter } from './markdownConverter'
+import { withoutCollectionEmbeds } from './youtubeCollection'
 
 const X_HOST = /(^|\.)(x|twitter)\.com$/i
 
@@ -24,8 +26,7 @@ const fetchWithoutThirdParty: typeof fetch = async (input, init) => {
  * 以 Defuddle 抽取頁面的唯一入口，以動態 import 延後載入。
  *
  * 必須是 `defuddle/full`：markdown 轉換器（內部走 turndown）只打包在 full 入口，
- * core 入口的型別同樣接受 markdown: true 但執行時直接忽略，落地會變成一坨 HTML
- * （2026-07-26 踩過：Substack 與 X 擷取回來的全文是單行 HTML，段落是 <br>）。
+ * core 入口沒有，落地會變成一坨 HTML（2026-07-26 踩過：Substack 與 X 擷取回來的全文是單行 HTML，段落是 <br>）。
  * 轉換需要全域 document.implementation.createHTMLDocument，content script 有。
  *
  * parseAsync 而不是 parse：站台專屬 extractor 的非同步路徑只有這支跑得到
@@ -34,12 +35,11 @@ const fetchWithoutThirdParty: typeof fetch = async (input, init) => {
  */
 export async function parseWithDefuddle(
   document: Document,
-  options: Pick<DefuddleOptions, 'url' | 'contentSelector'>,
+  options: { url: string } & Pick<DefuddleOptions, 'contentSelector'>,
 ): Promise<DefuddleResponse> {
   const { default: Defuddle } = await import('defuddle/full')
-  return new Defuddle(document, {
-    ...options,
-    markdown: true, // content 直接輸出 Markdown
-    fetch: fetchWithoutThirdParty,
-  }).parseAsync()
+  const result = await new Defuddle(document, { ...options, fetch: fetchWithoutThirdParty }).parseAsync()
+  // 不用 markdown: true 一次轉完：清單的嵌入要在還是 HTML 時移除，轉換器與 Defuddle 內部的是同一個
+  const toMarkdown = await loadMarkdownConverter()
+  return { ...result, content: toMarkdown(withoutCollectionEmbeds(result.content), options.url) }
 }

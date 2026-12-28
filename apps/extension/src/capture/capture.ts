@@ -14,7 +14,7 @@ import {
   type WriteResult,
 } from '../fs/writeNote'
 import { requestExtraction } from '../extract/requestExtraction'
-import { unsupportedPageMessage } from '../extract/youtubeCollection'
+import { UNSUPPORTED_COLLECTION } from '../extract/youtubeCollection'
 import { localizeImages } from './localizeImages'
 import { fetchImageDirect, type ImageFetcher } from '../net/imageFetch'
 
@@ -208,8 +208,9 @@ async function requestExtractionWithRetry(
 /** 右鍵點連結：另開一個背景分頁載入該連結，擷取它的正文後把分頁關掉 */
 async function extractFromLink(linkUrl: string): Promise<ExtractedContent> {
   // 頻道直播的連結可能會轉到單支影片，等分頁載入後由頁面端判斷；播放清單不會，不必開分頁
-  const unsupported = youtubeCollectionKind(linkUrl) === 'playlist' && unsupportedPageMessage(linkUrl)
-  if (unsupported) throw new CaptureError('UNSUPPORTED_PAGE', unsupported)
+  if (youtubeCollectionKind(linkUrl) === 'playlist') {
+    throw new CaptureError('UNSUPPORTED_PAGE', UNSUPPORTED_COLLECTION.playlist)
+  }
   const tab = await chrome.tabs.create({ url: linkUrl, active: false })
   const tabId = tab.id
   if (tabId === undefined) {
