@@ -86,7 +86,8 @@ function copySelected(range: Range, view: Window, doc: Document): DocumentFragme
     const el = doc.importNode(node, false) as Element
     const mark = markFor(node as Element, range, view)
     if (mark) el.setAttribute(MARK, mark)
-    if (mark !== 'skip') el.append(...copyChildren(node))
+    // iframe 裡的文字輸出成 HTML 時不跳脫，會變成真的標籤
+    if (mark !== 'skip' && el.tagName !== 'IFRAME') el.append(...copyChildren(node))
     return el
   }
   const copyChildren = (node: Node) => Array.from(node.childNodes, copy).filter((child) => child !== undefined)
@@ -265,7 +266,11 @@ function tidy(doc: Document, pageUrl: string, preserveNewlines: boolean): void {
   }
   // 有合併儲存格的表格會留成 HTML，轉換器還會把文字裡的標籤還原成真的標籤
   for (const table of doc.querySelectorAll('table:has([colspan], [rowspan]):not(:has(table))')) {
-    for (const text of textNodes(table)) text.data = text.data.replaceAll('&', '&#38;').replaceAll('<', '&#60;')
+    for (const text of textNodes(table)) {
+      text.data = text.data.replaceAll('&', '&#38;').replaceAll('<', '&#60;')
+      // HTML 遇到空行就結束，後面的內容會變成 Markdown
+      if (text.parentElement?.closest('pre')) text.data = text.data.replaceAll('\n', '&#10;')
+    }
   }
   for (const list of doc.querySelectorAll(`[${MARK}^="start:"]`)) {
     list.setAttribute('start', list.getAttribute(MARK)!.slice('start:'.length))
@@ -273,7 +278,10 @@ function tidy(doc: Document, pageUrl: string, preserveNewlines: boolean): void {
   // 轉換器會把複雜的表格與影片原樣留成 HTML，只保留內容需要的屬性
   for (const el of doc.body.querySelectorAll('*')) {
     for (const name of el.getAttributeNames()) {
-      if (!KEPT_ATTRIBUTES.has(name) && !(name === 'class' && el.tagName === 'CODE')) el.removeAttribute(name)
+      // 其他 class 會讓轉換器把程式碼當成公式
+      const language = name === 'class' && el.tagName === 'CODE' ? el.className.match(/\blang(uage)?-\S+/)?.[0] : undefined
+      if (language) el.className = language
+      else if (!KEPT_ATTRIBUTES.has(name)) el.removeAttribute(name)
     }
   }
 }
@@ -329,6 +337,8 @@ export async function selectionMarkdown({ document, url }: Page): Promise<string
   const root = elementOf(range.commonAncestorContainer)
   const detached = document.implementation.createHTMLDocument()
   detached.body.append(wrapped(copySelected(range, view, detached), range, view, detached))
+  // 轉換器會重新解析一次 HTML。先解析再清理，兩邊看到的元素才會相同
+  detached.body.innerHTML = detached.body.innerHTML
   tidy(detached, url, markFor(root, range, view) === 'pre')
   hardenParagraphs(detached)
 

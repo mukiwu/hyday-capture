@@ -8,6 +8,14 @@ describe('convertVideoEmbedsToMarkdown', () => {
     ).toBe('[xxx.mp4](https://example.com/path/xxx.mp4)')
   })
 
+  it('檔名的特殊字元不會變成標籤或提早結束連結', () => {
+    const label = (name: string) =>
+      convertVideoEmbedsToMarkdown(`<video src="https://example.com/${name}.mp4"></video>`).split('](https://example.com/')[0]
+    expect(label('%3Cimg%20src%3Dx%3E')).toBe('[\\<img src=x>.mp4')
+    expect(label('x%5C%5D(javascript:run())')).toBe('[x\\\\\\](javascript:run()).mp4')
+    expect(label('a%0A%0Ab')).toBe('[a b.mp4')
+  })
+
   it('從所有 source 候選中選第一個 HTTPS MP4，並保留網址參數', () => {
     expect(
       convertVideoEmbedsToMarkdown(
