@@ -28,6 +28,10 @@ export async function markdownFrom(page: Document, url: string): Promise<string>
   const convert = await loadMarkdownConverter()
   prepareVideos(page, url)
   unwrapLinkedImages(page)
+  // 轉換器不處理網址裡的反引號，會和後面的行內程式碼配成一對
+  for (const name of ['href', 'src', 'srcset']) {
+    for (const el of page.querySelectorAll(`[${name}*="\`"]`)) el.setAttribute(name, el.getAttribute(name)!.replaceAll('`', '%60'))
+  }
   return convert(page.body.innerHTML, url)
 }
 

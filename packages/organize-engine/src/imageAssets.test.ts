@@ -219,6 +219,15 @@ describe('抽取器跳脫過的圖片網址', () => {
     expect(findRemoteImageUrls(`${fenced}\n\n![](https://example.com/c.jpg)`)).toEqual(['https://example.com/c.jpg'])
   })
 
+  it('改寫不增減反引號，附近的程式碼不會提早結束', () => {
+    const evil = 'https://example.com/a%60.png'
+    expect(assetFileName(evil, 'png')).not.toContain('`')
+    // 反斜線後面緊接程式碼，結尾的反引號不能當成網址的一部分
+    const code = '\\\\`<img src=x> ![](https://example.com/a.png?`)'
+    expect(findRemoteImageUrls(code)).toEqual([])
+    expect(rewriteImageUrls(code, { 'https://example.com/a.png?`': 'a.png' })).toBe(code)
+  })
+
   it('行內程式碼裡的範例不下載也不改寫，跳脫的反引號不算程式碼', () => {
     const url = 'https://example.com/a%60.png'
     const code = `寫法是 \`![](${url})\` 這樣`
