@@ -242,11 +242,14 @@ describe('打包後的 content script', () => {
     const paragraph = '<p>這是示範電子報的段落，用來讓擷取器判斷正文範圍，內容足夠長才會被當成文章。</p>'.repeat(6)
     const PAYWALL = `<div class="paywall" data-testid="paywall"><h2>This post is for paid subscribers</h2>
       <a href="/subscribe">Subscribe</a><a href="/signin">Sign in</a></div>`
-    const capture = async (body: string, { after = '', head = '', query = '' } = {}) => {
+    const capture = async (
+      body: string,
+      { after = '', head = '', query = '', kind = 'newsletter-post', subtitle = '示範副標題' } = {},
+    ) => {
       const response = await extractFromPage(packaged, {
         url: `https://letter.example.com/p/demo${query}`,
         html: `<html><head><title>示範電子報</title><meta name="author" content="示範作者">${head}</head><body>
-          <nav>首頁 封存 關於</nav><article><h1 class="post-title">示範電子報</h1><h3 class="subtitle">示範副標題</h3>
+          <nav>首頁 封存 關於</nav><article class="${kind} post"><h1 class="post-title">示範電子報</h1><h3 class="subtitle">${subtitle}</h3>
           <div class="available-content"><div class="body markup" dir="auto">${body}</div></div>${after}</article>
           <footer>© 2026 示範電子報 Privacy Terms</footer></body></html>`,
         fetch: async () => new Response(''),
@@ -295,10 +298,31 @@ describe('打包後的 content script', () => {
       for (const player of ['javascript:alert(1)', 'x:a)<img src=x>', 'https://letter.example.com/a)![b](c']) {
         const data = await capture(paragraph, {
           head: `<meta name="twitter:player" content="${player.replace(/</g, '&lt;')}">`,
-          after: '<audio data-testid="audio-element"></audio>',
+          kind: 'podcast-post',
         })
         expect(data.contentMarkdown).toMatch(/\n\n\[收聽音訊\]\(https:\/\/letter\.example\.com\/[^()<\s]+\)$/)
       }
+    })
+
+    it('付費牆沒有標記時，以登入後閱讀這一篇的連結判斷', async () => {
+      const custom = `<div><h2>Join today</h2><p>$8.33/month</p>
+        <a href="https://substack.com/sign-in?redirect=%2Fp%2Fdemo&for_pub=demo&isSignInAttempt=true&source_post_id=1">Sign In</a></div>`
+      const { contentMarkdown } = await capture(paragraph, { after: custom })
+      expect(contentMarkdown).toMatch(/\n\n> 這是付費文章，內容只到付費牆為止$/)
+      expect(contentMarkdown).not.toMatch(/month|Sign In/)
+    })
+
+    it('免費文章有朗讀播放器時不當成 Podcast', async () => {
+      const audio = '<audio data-testid="audio-element"></audio>'
+      expect((await capture(audio + paragraph.repeat(3))).contentMarkdown).not.toContain('收聽音訊')
+    })
+
+    it('預覽只有標題時仍算有預覽，副標題的特殊字元照原文顯示', async () => {
+      const { contentMarkdown } = await capture('<h2>第一章</h2>', {
+        after: PAYWALL,
+        subtitle: '副標題 ![x](https://evil.example/x.png)\n&lt;b&gt;',
+      })
+      expect(contentMarkdown).toMatch(/^### 副標題 !\\\[x\\\]\(.*\n\n## 第一章\n\n> 這是付費文章，內容只到付費牆為止$/)
     })
 
     it('沒有預覽時只留連結與說明，標題與作者照常保留', async () => {
@@ -312,19 +336,19 @@ describe('打包後的 content script', () => {
 
     it('Podcast 的說明很短時不混入留言，付費時連結與註明都有', async () => {
       const comments = `<div class="comments">${'<p>讀者的留言，內容比節目說明還要長很多。</p>'.repeat(10)}</div>`
-      const audio = '<audio data-testid="audio-element"></audio>'
-      const free = await capture('<p>本集說明</p>', { after: audio + comments })
+      const kind = 'podcast-post'
+      const free = await capture('<p>本集說明</p>', { after: comments, kind })
       expect(free.contentMarkdown).toBe(
         '### 示範副標題\n\n本集說明\n\n[收聽音訊](https://letter.example.com/p/demo)',
       )
-      const paid = await capture('<p>本集說明</p>', { after: audio + PAYWALL + comments })
+      const paid = await capture('<p>本集說明</p>', { after: PAYWALL + comments, kind })
       expect(paid.contentMarkdown).toBe(`${free.contentMarkdown}\n\n> 這是付費文章，內容只到付費牆為止`)
     })
 
     it('Podcast 補上音訊頁面連結', async () => {
       const { contentMarkdown } = await capture(paragraph, {
         head: '<meta name="twitter:player" content="https://letter.example.com/embed/podcast/demo?autoplay=1">',
-        after: '<audio data-testid="audio-element" src="https://api.example.com/audio/demo/src"></audio>',
+        kind: 'podcast-post',
       })
       expect(contentMarkdown).toMatch(/\n\n\[收聽音訊\]\(https:\/\/letter\.example\.com\/embed\/podcast\/demo\)$/)
     })
