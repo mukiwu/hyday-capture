@@ -77,6 +77,31 @@ describe('videoFromScriptJson', () => {
     })
   })
 
+  it('同一支影片有好幾份資料、其中一份是空的時，仍取得說明、作者與發布時間', () => {
+    const empty = { id: '42', creation_story: { comet_sections: {} } }
+    const authorOnly = { attachments: [{ media: { id: '42' } }], actors: [{ name: '作者名' }] }
+    const expected = {
+      caption: '說明',
+      author: '作者名',
+      published: new Date(1789635022 * 1000).toISOString(),
+    }
+    expect(videoFromScriptJson([story('42', '說明'), empty], '42')).toEqual(expected)
+    expect(videoFromScriptJson([empty, story('42', '說明')], '42')).toEqual(expected)
+    expect(videoFromScriptJson([story('42', '說明'), authorOnly], '42')).toEqual(expected)
+  })
+
+  it('別人分享同一支影片時，不把分享者的文字當成影片說明', () => {
+    const original = { attachments: [{ media: { id: '42' } }], actors: [{ name: '原作者' }] }
+    const shared = { ...story('42', '分享者的心得'), actors: [{ name: '分享者' }] }
+    const owner = { id: '42', owner: { name: '原作者' }, creation_story: {} }
+    expect(videoFromScriptJson([shared, original], '42')).toEqual({ author: '原作者' })
+    expect(videoFromScriptJson([owner, original, shared], '42')).toEqual({ author: '原作者' })
+    expect(videoFromScriptJson([shared, original, owner], '42')).toEqual({ author: '原作者' })
+
+    const attached = { id: '42', owner: { name: '原作者' }, creation_story: { attached_story: story('7', '別篇貼文') } }
+    expect(videoFromScriptJson(attached, '42')).toEqual({ author: '原作者' })
+  })
+
   it('JSON 裡是別支 Reel 時不誤用', () => {
     expect(videoFromScriptJson({ data: story('other', '別人的') }, '42')).toBeUndefined()
   })

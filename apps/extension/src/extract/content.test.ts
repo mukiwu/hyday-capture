@@ -1,0 +1,147 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { buildRawClipping } from '@hyday-capture/organize-engine'
+import { extractFromPage, packageExtension, removePackage, type Packaged } from './packagedContentScript'
+
+let packaged: Packaged
+beforeAll(async () => {
+  packaged = await packageExtension()
+}, 60_000)
+afterAll(() => removePackage(packaged))
+
+const VIDEO_ID = 'aR97E7aKEgg'
+const script = (name: string, value: unknown) => `<script>var ${name} = ${JSON.stringify(value)};</script>`
+
+function youtubePage({ captions = true } = {}): string {
+  const chapter = (title: string, ms: number) => ({
+    chapterRenderer: { title: { simpleText: title }, timeRangeStartMillis: ms },
+  })
+  return `<html><head><title>示範影片 - YouTube</title></head><body>
+    ${script('ytInitialPlayerResponse', {
+      videoDetails: { videoId: VIDEO_ID, title: '示範影片', author: '示範頻道', shortDescription: '示範描述' },
+      captions: captions && {
+        playerCaptionsTracklistRenderer: {
+          captionTracks: [{ baseUrl: 'https://www.youtube.com/api/timedtext?v=demo', languageCode: 'zh-TW' }],
+        },
+      },
+    })}
+    ${script('ytInitialData', {
+      currentVideoEndpoint: { watchEndpoint: { videoId: VIDEO_ID } },
+      playerOverlays: { playerOverlayRenderer: { decoratedPlayerBarRenderer: { decoratedPlayerBarRenderer: {
+        playerBar: { multiMarkersPlayerBarRenderer: { markersMap: [
+          { value: { chapters: [chapter('開場', 0), chapter('重點整理', 90_000)] } },
+        ] } },
+      } } } },
+    })}
+    <p>推薦影片與留言</p></body></html>`
+}
+
+describe('打包後的 content script', () => {
+  it('YouTube 影片有章節時，筆記帶章節大綱', async () => {
+    const response = await extractFromPage(packaged, {
+      url: `https://www.youtube.com/watch?v=${VIDEO_ID}`,
+      html: youtubePage(),
+      fetch: async (url) =>
+        url.includes('/api/timedtext')
+          ? new Response(
+              '<transcript><text start="0" dur="5">第一句。</text><text start="90" dur="5">第二句。</text></transcript>',
+            )
+          : new Response('{}', { status: 500 }),
+    })
+
+    if (!response.ok) throw new Error(response.error)
+    const { markdown } = buildRawClipping({ extracted: response.data, now: new Date(2026, 0, 1) })
+    expect(markdown).toContain(
+      '## 章節\n\n' +
+        `- [0:00](https://www.youtube.com/watch?v=${VIDEO_ID}&t=0) 開場\n` +
+        `- [1:30](https://www.youtube.com/watch?v=${VIDEO_ID}&t=90) 重點整理`,
+    )
+  })
+
+  it('X 頁面讀不到貼文時，不把貼文網址送到第三方 fxtwitter', async () => {
+    const requested: string[] = []
+    const response = await extractFromPage(packaged, {
+      url: 'https://x.com/example/status/1234567890123456789',
+      html: '<html><head><title>X</title></head><body></body></html>',
+      fetch: async (url) => {
+        requested.push(new URL(url).hostname)
+        return Response.json({
+          author_name: '示範帳號',
+          author_url: 'https://twitter.com/example',
+          html: '<blockquote><p>示範貼文內容</p></blockquote>',
+          tweet: { text: '第三方回覆的內容', author: { screen_name: 'example' } },
+        })
+      },
+    })
+
+    expect(requested).toEqual(['publish.twitter.com'])
+    expect(response).toMatchObject({ ok: true, data: { contentMarkdown: '示範貼文內容' } })
+  })
+
+  it('YouTube 影片沒有字幕時，不把頁面上的其他內容當成逐字稿', async () => {
+    const response = await extractFromPage(packaged, {
+      url: `https://www.youtube.com/watch?v=${VIDEO_ID}`,
+      html: youtubePage({ captions: false }),
+      fetch: async () => new Response('{}', { status: 500 }),
+    })
+    if (!response.ok) throw new Error(response.error)
+    expect(response.data.transcriptMarkdown).toBeUndefined()
+  })
+
+  it('不是 X 的網站讀不到正文時，不把網址送到 X', async () => {
+    const requested: string[] = []
+    await extractFromPage(packaged, {
+      url: 'https://www.dropbox.com/article/1234567890?token=demo',
+      html: '<html><head><title>空白頁</title></head><body></body></html>',
+      fetch: async (url) => {
+        requested.push(new URL(url).hostname)
+        return new Response('{}', { status: 500 })
+      },
+    })
+    expect(requested).toEqual([])
+  })
+
+  it('文章內嵌的 YouTube 影片以單獨一行的網址保留', async () => {
+    const paragraph = '<p>這是示範文章的段落，用來讓擷取器判斷正文範圍，內容足夠長才會被當成文章。</p>'.repeat(6)
+    const response = await extractFromPage(packaged, {
+      url: 'https://example.com/post',
+      html: `<html><head><title>示範文章</title></head><body><article><h1>示範文章</h1>${paragraph}
+        <iframe src="https://www.youtube.com/embed/${VIDEO_ID}"></iframe>${paragraph}</article></body></html>`,
+      fetch: async () => new Response(''),
+    })
+    if (!response.ok) throw new Error(response.error)
+    expect(response.data.contentMarkdown.split('\n')).toContain(`https://www.youtube.com/watch?v=${VIDEO_ID}`)
+    expect(response.data.contentMarkdown).not.toContain('![')
+  })
+
+  const reelStory = (fields: object) => ({ attachments: [{ media: { id: '42' } }], ...fields })
+  const json = (value: unknown) => `<script type="application/json">${JSON.stringify(value)}</script>`
+  const reelCard = `<div><a href="/demo" aria-label="示範作者, see owner profile">示範作者</a>
+    <span dir="auto">畫面卡片上的說明</span></div>`
+
+  it('Reel 的資料分散在好幾份 script 時，合併出說明、作者與日期', async () => {
+    const response = await extractFromPage(packaged, {
+      url: 'https://www.facebook.com/reel/42',
+      html: `<html><body>${json(reelStory({ actors: [{ name: '示範作者' }] }))}
+        ${json(reelStory({ message: { text: '示範說明' }, creation_time: 1789635022 }))}${reelCard}</body></html>`,
+      fetch: async () => new Response('<video></video>'),
+    })
+    expect(response).toMatchObject({
+      ok: true,
+      data: {
+        title: '示範說明',
+        author: '示範作者',
+        published: '2026-09-17T08:50:22.000Z',
+        contentMarkdown: 'https://www.facebook.com/reel/42\n\n示範說明',
+      },
+    })
+  })
+
+  it('Reel 的 script 沒有內容時，改讀畫面上的卡片', async () => {
+    const response = await extractFromPage(packaged, {
+      url: 'https://www.facebook.com/reel/42',
+      html: `<html><body>${json({ id: '42', creation_story: {} })}${reelCard}</body></html>`,
+      fetch: async () => new Response('<video></video>'),
+    })
+    expect(response).toMatchObject({ ok: true, data: { author: '示範作者', title: '畫面卡片上的說明' } })
+  })
+})

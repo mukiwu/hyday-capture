@@ -8,7 +8,8 @@ export type YouTubeVideo = {
 const YOUTUBE_TIMESTAMP_RE =
   /(^|[\s([（【])([0-9]{1,4}):([0-5][0-9])(?::([0-5][0-9]))?(?=$|[^0-9:])/gm
 
-const VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/
+/** videoseries 與 live_stream 是播放清單與頻道直播的嵌入路徑，長度剛好和影片 id 相同 */
+const VIDEO_ID_RE = /^(?!videoseries$|live_stream$)[A-Za-z0-9_-]{11}$/
 const YOUTUBE_HOSTS = new Set([
   'youtube.com',
   'www.youtube.com',
@@ -132,6 +133,8 @@ export function youtubeChapterOutline(transcript: string, video: YouTubeVideo): 
   for (const line of lines) {
     const heading = TRANSCRIPT_CHAPTER_RE.exec(line)
     if (heading) {
+      // 前一章期間沒有字幕（例如片頭音樂），沒有可用的時間，只留標題
+      if (chapter) outline.push(`- ${chapter}`)
       chapter = heading[1]
       continue
     }

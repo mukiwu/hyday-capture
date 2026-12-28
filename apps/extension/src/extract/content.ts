@@ -17,6 +17,7 @@ import {
   withNotionFallback,
 } from './notionPage'
 import { loadMarkdownConverter } from './markdownConverter'
+import { parseWithDefuddle } from './defuddle'
 import {
   extractFacebookVideo,
   facebookVideoMarkdown,
@@ -128,11 +129,6 @@ async function parseNotionPage(): Promise<ParsedPage | null> {
  * 站台專屬的路徑抽不到時一律退回這裡。
  */
 async function parseNativePage(): Promise<ParsedPage> {
-  // 必須是 `defuddle/full`：markdown 轉換器（內部走 turndown）只打包在 full 入口，
-  // core 入口的型別同樣接受 markdown: true 但執行時直接忽略，落地會變成一坨 HTML
-  // （2026-07-26 踩過：Substack 與 X 擷取回來的全文是單行 HTML，段落是 <br>）。
-  // 轉換需要全域 document.implementation.createHTMLDocument，content script 有。
-  const { default: Defuddle } = await import('defuddle/full')
   // 分段流失的一般解：抽取前把「視覺上是分段、結構上不是」的邊界標成文字標記，
   // 轉完 markdown 再換成空行分段。pre-wrap 的真換行一定要在這一步處理，抽取器會把它
   // 正規化成空格、之後救不回來。詳見 hardenParagraphs 與引擎的 paragraphBreaks
@@ -142,17 +138,10 @@ async function parseNativePage(): Promise<ParsedPage> {
   // 邊界是啟發式、會誤判，parseWithBoundaryFallback 保證誤判最壞只退回原生抽取，
   // 不會讓抽得到的頁面變成抽不到，見 boundaryFallback
   const boundary = markPostBoundary(document, location.href)
-  let result: Awaited<ReturnType<InstanceType<typeof Defuddle>['parseAsync']>>
+  let result: Awaited<ReturnType<typeof parseWithDefuddle>>
   try {
-    // parseAsync 而不是 parse：站台專屬 extractor 的非同步路徑只有這支跑得到
-    // （YouTube 的字幕就在那條，同步 parse 抽出來的正文是空的）。沒有非同步
-    // extractor 的站，parseAsync 的行為等同 parse，不會多花時間
-    result = await parseWithBoundaryFallback(boundary.selector, (selector) =>
-      new Defuddle(document, {
-        url: location.href,
-        markdown: true, // content 直接輸出 Markdown
-        contentSelector: selector,
-      }).parseAsync(),
+    result = await parseWithBoundaryFallback(boundary.selector, (contentSelector) =>
+      parseWithDefuddle(document, { url: location.href, contentSelector }),
     )
   } finally {
     boundary.restore()
@@ -188,14 +177,11 @@ async function parseNativePage(): Promise<ParsedPage> {
  */
 async function youtubeTranscriptMarkdown(): Promise<string | undefined> {
   try {
-    const { default: Defuddle } = await import('defuddle/full')
-    const result = await new Defuddle(document, {
-      url: location.href,
-      markdown: true,
-    }).parseAsync()
-    // 認 extractorType 而不是認有沒有內容：extractor 沒接手時 Defuddle 會拿頁面上
-    // 的推薦影片、留言去湊一份「正文」，那種東西當字幕解析只會生出假章節
-    if (result.extractorType !== 'youtube') return undefined
+    const result = await parseWithDefuddle(document, { url: location.href })
+    // 認逐字稿資料，不認 extractorType：後者取自類別名稱，打包後會被縮短而比對不到。
+    // 也不認有沒有內容：extractor 沒接手時 Defuddle 會拿頁面上的推薦影片、留言去湊
+    // 一份「正文」，那種東西當字幕解析只會生出假章節
+    if (!result.variables?.transcript) return undefined
     return result.content?.trim() || undefined
   } catch (err) {
     console.warn('[hyday-capture] YouTube 字幕抽取失敗，只留影片連結與描述', err)

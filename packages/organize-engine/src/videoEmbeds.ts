@@ -2,6 +2,11 @@ import { mapOutsideFences } from './fences'
 import { parseYouTubeUrl } from './youtube'
 
 const MP4_PATHNAME = /\.mp4$/i
+/**
+ * 抽取器會先把 YouTube iframe 換成圖片語法，網址不含括號，可帶 title。
+ * 前半段先吃掉行內程式碼，裡面的語法範例才不會被改寫
+ */
+const INLINE_CODE_OR_IMAGE = /(`+)(?!`)[^\n]*?[^`\n]\1(?!`)|!\[[^\]]*\]\(\s*<?([^\s()<>]+)>?(?:\s+"[^"]*")?\s*\)/g
 
 function decodeHtmlAttribute(value: string): string {
   return value
@@ -76,9 +81,10 @@ function videoLink(url: URL): string {
   return `[${videoLabel(url)}](${markdownDestination(url.href)})`
 }
 
-/** 讓播放器 seam 看到的連結一定單獨佔一行，同時避免無謂的首尾空行。 */
+/** 讓播放器 seam 看到的連結一定單獨佔一行，同時避免無謂的首尾空行。表格列加換行會斷開，維持原位 */
 function standaloneLine(value: string, whole: string, offset: number, input: string): string {
   const before = input.slice(0, offset)
+  if (/(?:^|\n)[ \t]*\|[^\n]*$/.test(before)) return value
   const after = input.slice(offset + whole.length)
   const needsLeadingNewline = !/(?:^|\n)[ \t]*$/.test(before)
   const needsTrailingNewline = !/^[ \t]*(?:\n|$)/.test(after)
@@ -143,12 +149,18 @@ function convertChunk(chunk: string, sourceUrl?: string): string {
     },
   )
 
-  return out
+  return out.replace(
+    INLINE_CODE_OR_IMAGE,
+    (whole, _ticks: string | undefined, url: string | undefined, offset: number, input: string) => {
+      const youtube = url ? parseYouTubeUrl(url) : null
+      return youtube ? standaloneLine(youtube.url, whole, offset, input) : whole
+    },
+  )
 }
 
 /**
- * 只把 Hyday 明確支援的 HTTPS MP4 轉成播放器 Markdown，並將 YouTube iframe
- * 降成 canonical 裸網址。其他影音平台或疑似影片 HTML 均保留原文。
+ * 只把 Hyday 明確支援的 HTTPS MP4 轉成播放器 Markdown，並將 YouTube 內嵌影片
+ * （iframe 或圖片語法）降成 canonical 裸網址。其他影音平台或疑似影片 HTML 均保留原文。
  */
 export function convertVideoEmbedsToMarkdown(markdown: string, sourceUrl?: string): string {
   return mapOutsideFences(markdown, (chunk) => convertChunk(chunk, sourceUrl))

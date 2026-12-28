@@ -54,11 +54,36 @@ function storyHasVideo(story: JsonObject, videoId: string): boolean {
   )
 }
 
+/** 頁面上的一份影片資料；fromOwner 代表作者取自影片物件本身的擁有者 */
+type Candidate = FacebookVideo & { fromOwner?: boolean }
+
+/**
+ * 同一支影片在頁面上有好幾份資料，有的只帶部分欄位、有的全空，所以逐份合併，不能停在
+ * 第一份（2026-12-28 Reel 實案：第一份是空的，說明、作者與日期全部遺失）。
+ * 作者不同的那幾份是別人分享同一支影片，略過
+ */
+function mergeCandidates(candidates: Candidate[]): FacebookVideo | undefined {
+  const author = (candidates.find((c) => c.fromOwner && c.author) ?? candidates.find((c) => c.author))?.author
+  const own = candidates.filter((c) => !c.author || c.author === author)
+  const caption = own.find((c) => c.caption)?.caption
+  const published = own.find((c) => c.published)?.published
+  return caption || author || published ? { caption, author, published } : undefined
+}
+
+function publishedFrom(time: unknown): string | undefined {
+  return typeof time === 'number' ? new Date(time * 1000).toISOString() : undefined
+}
+
+function nonEmpty(value: unknown): string | undefined {
+  return typeof value === 'string' ? value.trim() || undefined : undefined
+}
+
 /**
  * 在頁面 JSON 裡找出掛著這支影片的 story。認影片 id 而不是第一個有 message 的物件：
  * 同一份 JSON 可能預載了下一支 Reel，拿錯就是把別人的說明存進來
  */
-export function videoFromScriptJson(json: unknown, videoId: string): FacebookVideo | undefined {
+function candidatesIn(json: unknown, videoId: string): Candidate[] {
+  const found: Candidate[] = []
   const stack: unknown[] = [json]
   while (stack.length > 0) {
     const current = stack.pop()
@@ -71,38 +96,35 @@ export function videoFromScriptJson(json: unknown, videoId: string): FacebookVid
     // 影片本身的 attachment 物件也掛著同一個 id，但沒有 message／actors，
     // 要認的是包著它的貼文本體
     if (storyHasVideo(record, videoId) && (record.message || record.actors)) {
-      const caption = object(record.message)?.text
-      const actor = Array.isArray(record.actors) ? object(record.actors[0]) : undefined
-      const time = record.creation_time
-      return {
-        caption: typeof caption === 'string' ? caption.trim() || undefined : undefined,
-        author: typeof actor?.name === 'string' ? actor.name.trim() || undefined : undefined,
-        published: typeof time === 'number' ? new Date(time * 1000).toISOString() : undefined,
-      }
+      found.push({
+        caption: nonEmpty(object(record.message)?.text),
+        author: nonEmpty(Array.isArray(record.actors) ? object(record.actors[0])?.name : undefined),
+        published: publishedFrom(record.creation_time),
+      })
     }
     // watch 頁的格式不一樣：影片物件自己帶 owner 與 creation_story，說明藏在裡面
     if (record.id === videoId && object(record.creation_story)) {
       const story = record.creation_story
-      const caption = findValue(story, (node) => {
-        const text = object(node.message)?.text
-        return typeof text === 'string' ? text : undefined
+      found.push({
+        fromOwner: true,
+        caption: findValue(story, (node) => nonEmpty(object(node.message)?.text)),
+        author: nonEmpty(object(record.owner)?.name),
+        published: findValue(story, (node) => publishedFrom(node.creation_time)),
       })
-      const time = findValue(story, (node) =>
-        typeof node.creation_time === 'number' ? node.creation_time : undefined,
-      )
-      const owner = object(record.owner)?.name
-      return {
-        caption: caption?.trim() || undefined,
-        author: typeof owner === 'string' ? owner.trim() || undefined : undefined,
-        published: time !== undefined ? new Date(time * 1000).toISOString() : undefined,
-      }
     }
     stack.push(...Object.values(record))
   }
-  return undefined
+  return found
 }
 
-/** 深度優先找第一個符合的值，用來在 creation_story 這種層數不固定的結構裡挖東西 */
+export function videoFromScriptJson(json: unknown, videoId: string): FacebookVideo | undefined {
+  return mergeCandidates(candidatesIn(json, videoId))
+}
+
+/**
+ * 深度優先找第一個符合的值，用來在 creation_story 這種層數不固定的結構裡挖東西。
+ * attached_story 是被分享的另一篇貼文，不往裡面找
+ */
 function findValue<T>(root: unknown, pick: (node: JsonObject) => T | undefined): T | undefined {
   const stack: unknown[] = [root]
   while (stack.length > 0) {
@@ -115,7 +137,8 @@ function findValue<T>(root: unknown, pick: (node: JsonObject) => T | undefined):
     if (!record) continue
     const found = pick(record)
     if (found !== undefined) return found
-    stack.push(...Object.values(record).reverse())
+    const { attached_story: _shared, ...own } = record
+    stack.push(...Object.values(own).reverse())
   }
   return undefined
 }
@@ -184,17 +207,17 @@ export function facebookVideoTitle(caption: string | undefined, author: string |
 }
 
 function fromScripts(document: Document, videoId: string): FacebookVideo | undefined {
+  const candidates: Candidate[] = []
   for (const script of Array.from(document.querySelectorAll('script[type="application/json"]'))) {
     const source = script.textContent ?? ''
     if (!source.includes(videoId)) continue
     try {
-      const reel = videoFromScriptJson(JSON.parse(source), videoId)
-      if (reel) return reel
+      candidates.push(...candidatesIn(JSON.parse(source), videoId))
     } catch {
       // 壞掉的 JSON 跳過，換下一份
     }
   }
-  return undefined
+  return mergeCandidates(candidates)
 }
 
 /** 牆上同時掛著好幾張卡片，取最靠近畫面頂端、還在畫面內的那張（就是正在看的） */
@@ -244,5 +267,7 @@ async function fromCard(document: Document): Promise<FacebookVideo | undefined> 
 }
 
 export async function extractFacebookVideo(document: Document, videoId: string): Promise<FacebookVideo> {
-  return fromScripts(document, videoId) ?? (await fromCard(document)) ?? {}
+  const video = fromScripts(document, videoId)
+  if (video?.caption || video?.author) return video
+  return { ...video, ...(await fromCard(document)) }
 }
