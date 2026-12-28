@@ -22,6 +22,8 @@ const AUTHOR = '[data-ad-rendering-role="profile_name"]'
 const GROUP_PATH = /^\/groups\/[^/]+\/?$/
 const GROUP_MEMBER_PATH = /^\/groups\/[^/]+\/user\//
 const SEE_MORE = /^(查看更多|顯示更多|展开|See more|もっと見る|더 보기|Ver más|Ver mais|Voir plus|Mehr ansehen|Mehr anzeigen|Altro\.\.\.|Altro|Xem thêm|ดูเพิ่มเติม|Lihat selengkapnya)$/i
+/** 展開後的按鈕，原文剛好以省略號結尾時會誤認成收合 */
+const SEE_LESS = /^(顯示較少|收合|收起|See less|一部を表示|간단히 보기)$/i
 const EXPAND_TIMEOUT_MS = 1_500
 /** 原始寬度小於這個值的是頭像與表情 */
 const MIN_IMAGE_WIDTH = 200
@@ -169,6 +171,7 @@ function postAtCenter(posts: HTMLElement[], document: Document): HTMLElement | u
 /** 收合的內文以省略號結尾，後面接展開按鈕，任何介面語言都一樣（2026-12-28 實測） */
 function endsCollapsed(message: HTMLElement): boolean {
   return Array.from(message.querySelectorAll('[role="button"]')).some((button) => {
+    if (SEE_LESS.test(button.textContent?.trim() ?? '')) return false
     const before = message.ownerDocument.createRange()
     before.setStart(message, 0)
     before.setEndBefore(button)

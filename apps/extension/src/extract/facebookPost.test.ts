@@ -424,6 +424,8 @@ describe('extractFacebookPost', () => {
     expect(clicked).toBe(0)
     withButton('完整的內文。', '查看翻譯')
     expect((await extractFacebookPost(document, POST))?.contentMarkdown).toBe('完整的內文。')
+    withButton('原文以省略號結尾…', '顯示較少')
+    expect((await extractFacebookPost(document, POST))?.contentMarkdown).toBe('原文以省略號結尾…')
   })
 
   it('圖片以 200px 為界，留言裡的圖片不存', async () => {
