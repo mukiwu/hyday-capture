@@ -1,7 +1,6 @@
 import type { DefuddleOptions, DefuddleResponse } from 'defuddle/full'
-import { containsEditable, isEditable } from './editable'
-import { loadMarkdownConverter } from './markdownConverter'
-import { withoutCollectionEmbeds } from './youtubeCollection'
+import { splitLineBreaks } from './htmlBlocks'
+import { markdownFrom, parseHtml } from './markdownConverter'
 
 const X_HOST = /(^|\.)(x|twitter)\.com$/i
 
@@ -24,32 +23,23 @@ const fetchFor = (pageUrl: string): typeof fetch => async (input, init) => {
 }
 
 /**
- * Defuddle 在複製頁面之前會先改寫原頁面的圖片，改到編輯器時會觸發自動儲存。
- * 屬性改名只對保留大小寫的解析器有用，在瀏覽器裡沒有作用，直接略過；
- * 以 noscript 的內容替換佔位圖則避開可以編輯的內容。
+ * X 貼文不存別人的留言，原作者接續的串文仍會保留。
  *
- * Medium 的專用擷取器會直接刪除原頁面文章裡的介面文字，而且不還原。文章正在編輯時
- * 略過專用擷取器，改用在複製頁面上清理的一般抽取
+ * Defuddle 把頁面上第一則當成主要貼文。正在看的是一則回覆時，第一則是別人的貼文，
+ * 關閉留言會漏掉正在看的那一則，所以只在對話開頭到這一則都是同一位作者時關閉
  */
-function keepPageIntact(defuddle: object, document: Document, pageUrl: string): void {
-  type Queryable = { querySelectorAll(selector: string): Iterable<Element> }
-  type Internals = { _resolveNoscriptImages(body: Queryable): void; _inExtractorPipelineRun: boolean }
-  // full 入口外面多包了一層，負責讀頁面的是裡面那個
-  const internals = (defuddle as { defuddle: Internals }).defuddle
-  // 網址條件與文章的選法和 Defuddle 相同，只看它真的會清理的那一篇
-  if (new URL(pageUrl).hostname.includes('medium.com') || pageUrl.includes('.medium.com')) {
-    const article = document.querySelector('article.meteredContent') ?? document.querySelector('article')
-    internals._inExtractorPipelineRun = article !== null && containsEditable(article)
-  }
-  const resolveNoscriptImages = internals._resolveNoscriptImages
-  Object.assign(internals, {
-    _normalizeAttributes() {},
-    _resolveNoscriptImages(body: Queryable) {
-      resolveNoscriptImages.call(internals, {
-        querySelectorAll: (selector) => Array.from(body.querySelectorAll(selector)).filter((el) => !isEditable(el)),
-      })
-    },
-  })
+function withoutReplies(document: Document, pageUrl: string): boolean {
+  const { hostname, pathname } = new URL(pageUrl)
+  const [, author, id] = /^\/(\w+)\/status\/(\d+)/.exec(pathname) ?? []
+  if (!X_HOST.test(hostname) || !author) return false
+  const posts = Array.from(document.querySelectorAll('article')).filter((post) => !post.parentElement?.closest('article'))
+  const current = posts.findIndex((post) => post.querySelector(`a[href*="/status/${id}"]`))
+  return current >= 0 && posts.slice(0, current + 1).every((post) => authorOf(post) === author.toLowerCase())
+}
+
+/** 貼文以作者的頭像與名稱開頭，第一個個人頁連結就是作者。內文與引用的貼文也有連結，但都在後面 */
+function authorOf(post: Element): string | undefined {
+  return Array.from(post.querySelectorAll('a'), (link) => /^\/(\w+)\/?$/.exec(link.pathname)?.[1]?.toLowerCase()).find(Boolean)
 }
 
 /**
@@ -68,10 +58,14 @@ export async function parseWithDefuddle(
   options: { url: string } & Pick<DefuddleOptions, 'contentSelector'>,
 ): Promise<DefuddleResponse> {
   const { default: Defuddle } = await import('defuddle/full')
-  const defuddle = new Defuddle(document, { ...options, fetch: fetchFor(options.url) })
-  keepPageIntact(defuddle, document, options.url)
+  const defuddle = new Defuddle(document, {
+    ...options,
+    fetch: fetchFor(options.url),
+    ...(withoutReplies(document, options.url) && { includeReplies: false }),
+  })
   const result = await defuddle.parseAsync()
-  // 不用 markdown: true 一次轉完：清單的嵌入要在還是 HTML 時移除，轉換器與 Defuddle 內部的是同一個
-  const toMarkdown = await loadMarkdownConverter()
-  return { ...result, content: toMarkdown(withoutCollectionEmbeds(result.content), options.url) }
+  // 不用 markdown: true 一次轉完：影片與分段要在還是 HTML 時整理，轉換器與 Defuddle 內部的是同一個
+  const page = parseHtml(result.content)
+  splitLineBreaks(page)
+  return { ...result, content: await markdownFrom(page, options.url) }
 }

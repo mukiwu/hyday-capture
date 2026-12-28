@@ -15,8 +15,3 @@ export function isEditable(node: Node): boolean {
   // 只用 CSS 設為可編輯的元素，沒有屬性可以辨認
   return getComputedStyle(el).getPropertyValue('-webkit-user-modify').startsWith('read-write')
 }
-
-/** 元素本身在編輯器裡，或裡面有編輯器 */
-export function containsEditable(el: Element): boolean {
-  return isEditable(el) || el.querySelector(EDITOR) !== null
-}

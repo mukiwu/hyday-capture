@@ -5,11 +5,11 @@
  * 確定讀得懂的貼文：一個標頭、時間連結、一段內文。分享貼文與沒有文字的貼文一律不存，
  * 由使用者改用選取內容（2026-12-28 決定）。留言不存
  */
-import { applyParagraphBreaks } from '@hyday-capture/organize-engine'
 import { hardenParagraphs } from './hardenParagraphs'
 import { externalUrl, tidyControls } from './facebookLinks'
 import { parseFacebookVideoUrl } from './facebookVideo'
-import { loadMarkdownConverter } from './markdownConverter'
+import { splitLineBreaks } from './htmlBlocks'
+import { markdownFrom, parseHtml } from './markdownConverter'
 import type { Source } from './source'
 
 /** 含 zh-tw 這類語系子網域，不含 developers 等其他服務 */
@@ -277,7 +277,6 @@ function profileUrl(author: Element | undefined): string | undefined {
 }
 
 async function messageMarkdown(message: HTMLElement, pageUrl: string): Promise<string> {
-  const toMarkdown = await loadMarkdownConverter()
   const restore = hardenParagraphs(message.ownerDocument)
   let html: string
   try {
@@ -285,7 +284,9 @@ async function messageMarkdown(message: HTMLElement, pageUrl: string): Promise<s
   } finally {
     restore()
   }
-  return applyParagraphBreaks(toMarkdown(html, pageUrl)).replace(/^(\s*)#/gm, '$1\\#')
+  const detached = parseHtml(html)
+  splitLineBreaks(detached)
+  return (await markdownFrom(detached, pageUrl)).replace(/^(\s*)#/gm, '$1\\#')
 }
 
 /** 點三下選取最後一段時，範圍會跨過後面看不見或不能選取的文字，例如按鈕，它們不會存進筆記 */

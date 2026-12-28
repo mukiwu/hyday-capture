@@ -11,9 +11,7 @@ import { clean, type Source } from './source'
 export const articleSource: Source = {
   matches: () => true,
   async extract({ document, url }) {
-    // 分段流失的一般解：抽取前把「視覺上是分段、結構上不是」的邊界標成文字標記，
-    // 轉完 markdown 再換成空行分段。pre-wrap 的真換行一定要在這一步處理，抽取器會把它
-    // 正規化成空格、之後救不回來。詳見 hardenParagraphs 與引擎的 paragraphBreaks
+    // pre-wrap 的換行一定要在抽取之前處理，之後救不回來，見 hardenParagraphs
     const restoreDom = hardenParagraphs(document)
     // feed 型網站（Threads 這類）的永久連結頁，DOM 裡同時有目標貼文與整片動態消息，
     // 內容評分很容易挑錯。用「指向當前網址的連結」標出目標貼文交給抽取器，見 postBoundary。

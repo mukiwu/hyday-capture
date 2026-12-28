@@ -17,7 +17,7 @@ export type ExtractResponse =
 
 async function extract(page: Page): Promise<ExtractedContent> {
   const { contentMarkdown, metadata } = await sourceFor(page).extract(page)
-  return { ...metadata, contentMarkdown: normalizeExtractedMarkdown(contentMarkdown, metadata.url) }
+  return { ...metadata, contentMarkdown: normalizeExtractedMarkdown(contentMarkdown) }
 }
 
 /** 只擷取使用者在頁面上選取的內容，標題、作者與來源由來源模組提供 */

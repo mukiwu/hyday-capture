@@ -99,6 +99,49 @@ describe('打包後的 content script', () => {
     expect(response).toMatchObject({ ok: true, data: { contentMarkdown: '示範貼文內容' } })
   })
 
+  describe('X 貼文', () => {
+    const tweet = (author: string, id: string, text: string) =>
+      `<div data-testid="cellInnerDiv"><article data-testid="tweet"><div data-testid="User-Name"><a href="/${author}">${author}</a><a href="/${author}">@${author}</a>
+        <a href="/${author}/status/${id}"><time datetime="2026-12-28T00:00:00.000Z">12月28日</time></a></div><div data-testid="tweetText"><span>${text}</span></div></article></div>`
+    const capture = async (path: string, ...tweets: string[]) => {
+      const response = await extractFromPage(packaged, {
+        url: `https://x.com/${path}`,
+        html: `<html><head><title>X</title></head><body><main><section>${tweets.join('')}</section></main></body></html>`,
+        fetch: async () => new Response('{}', { status: 500 }),
+      })
+      if (!response.ok) throw new Error(response.error)
+      return response.data
+    }
+
+    it('保留原作者接續的串文，不存別人的留言', async () => {
+      const thread = [tweet('demo', '1', '第一則'), tweet('demo', '2', '接續的第二則'), tweet('visitor', '3', '訪客的留言')]
+      for (const path of ['demo/status/1', 'Demo/status/1?s=20', 'demo/status/2']) {
+        const { contentMarkdown, author } = await capture(path, ...thread)
+        expect(contentMarkdown, path).toMatch(/第一則[\s\S]*接續的第二則/)
+        expect(contentMarkdown, path).not.toContain('訪客')
+        expect(author, path).toContain('demo')
+      }
+    })
+
+    it.each([
+      ['引用了', '<div data-slot="embedded-tweet-frame"><a href="/visitor">visitor</a><a href="/visitor/status/9">舊貼文</a><div dir="auto" lang="zh">被引用的內容</div></div>'],
+      ['內文連到', '<div dir="auto" lang="zh"><a href="https://x.com/visitor/status/9">舊貼文</a></div>'],
+    ])('改版後的頁面：上一則%s回覆者的其他貼文時，仍不漏掉正在看的回覆', async (_name, link) => {
+      const item = (author: string, id: string, text: string, rest = '') =>
+        `<li><article><a href="/${author}">${author}</a><a href="/${author}/status/${id}">1 小時</a><div dir="auto" lang="zh">${text}</div>${rest}</article></li>`
+      const { contentMarkdown } = await capture(
+        'visitor/status/3',
+        `<ul>${item('demo', '1', '原貼文', link)}${item('visitor', '3', '正在看的回覆')}</ul>`,
+      )
+      expect(contentMarkdown).toContain('正在看的回覆')
+    })
+
+    it('正在看的是一則回覆時，不漏掉那一則', async () => {
+      const { contentMarkdown } = await capture('visitor/status/3', tweet('demo', '1', '原貼文'), tweet('visitor', '3', '正在看的回覆'))
+      expect(contentMarkdown).toContain('正在看的回覆')
+    })
+  })
+
   it('YouTube 影片沒有字幕時，不把頁面上的其他內容當成逐字稿', async () => {
     const response = await extractFromPage(packaged, {
       url: `https://www.youtube.com/watch?v=${VIDEO_ID}`,
@@ -386,16 +429,22 @@ describe('打包後的 content script', () => {
       expect(changes).toEqual([])
     })
 
-    it('一般 Medium 文章仍由專用擷取器處理，即使別的區塊有留言框', async () => {
+    it('已發佈的 Medium 文章由專用擷取器處理，頁面上的文字不消失', async () => {
+      const changes: string[] = []
       const response = await extractFromPage(packaged, {
         url: 'https://medium.com/@demo/post-1',
         html: `<html><head><title>網頁標題 | Medium</title><meta property="og:site_name" content="Medium"></head><body>
-          <article><h1 data-testid="storyTitle">文章標題</h1><a data-testid="authorName">示範作者</a><p>Listen</p>${paragraph}</article>
-          <article><textarea></textarea></article></body></html>`,
+          <article><h1 data-testid="storyTitle">文章標題</h1><a data-testid="authorName">示範作者</a><p>Listen</p>${paragraph}</article></body></html>`,
         fetch: async () => new Response(''),
+        prepare: (window) =>
+          new window.MutationObserver((records) => changes.push(...records.map(({ type }) => type))).observe(
+            window.document.body,
+            { subtree: true, childList: true, attributes: true, characterData: true },
+          ),
       })
       expect(response).toMatchObject({ ok: true, data: { title: '文章標題', author: '示範作者' } })
       expect(JSON.stringify(response)).not.toContain('Listen')
+      expect(changes).toEqual([])
     })
 
     it('一般文章的延遲載入圖片仍換成真正的網址', async () => {
@@ -639,12 +688,12 @@ describe('打包後的 content script', () => {
 
     it('頁面的 HTML 不會變成筆記裡可執行的標籤或危險的網址', async () => {
       const markdown = await select(
-        '<div id="pick"><table><tbody><tr><td colspan="2">&lt;img src=x onerror=run()&gt; &amp;lt;img src=y&amp;gt; A&amp;B</td></tr></tbody></table>' +
+        '<div id="pick"><table><tbody><tr><td colspan="2">&lt;img src=x onerror=run()&gt; &amp;lt;img src=y&amp;gt; A&amp;B</td></tr><tr><td>甲</td><td>乙</td></tr></tbody></table>' +
           '<iframe src="javascript:run()"></iframe><iframe src="https://ads.example/x?id=1"></iframe>' +
           '<img src="https://example.com/a.png" alt="圖](x) [y"></div>',
         all,
       )
-      expect(markdown).toContain('&#60;img src=x onerror=run()> &#38;lt;img src=y&#38;gt; A&#38;B')
+      expect(markdown).toContain('&#60;img src=x onerror=run()&#62; &#38;lt;img src=y&#38;gt; A&#38;B')
       expect(markdown).not.toMatch(/<img|<iframe|javascript:/)
       expect(markdown).toContain('![圖 (x) y](https://example.com/a.png)')
     })
@@ -761,24 +810,41 @@ describe('打包後的 content script', () => {
       expect(markdown).not.toMatch(/svg|javascript|run\(/)
     })
 
-    it('靠樣式分行的文字不會黏在一起，並排的文字以空白隔開', async () => {
-      const line = (text: string, tag = 'span') => `<${tag} style="display: block;">${text}</${tag}>`
-      expect(await select(`<div id="pick">${line('第一行')}${line('第二行')}</div>`, all)).toBe('第一行\n\n第二行')
-      expect(await select(`<div id="pick">${line('第一行', 'x-line')}${line('第二行', 'x-line')}</div>`, all)).toBe('第一行\n\n第二行')
-      expect(await select(`<div id="pick"><h2>${line('標題')}${line('副標')}</h2><p>內文</p></div>`, all)).toBe('## 標題 副標\n\n內文')
-      expect(await select(`<div id="pick" style="display: flex;">${line('左')}${line('右')}</div>`, all)).toBe('左 右')
-      expect(await select(`<p id="pick">看 <a href="/a">${line('圖')}${line('說明')}</a></p>`, all)).toBe('看 [圖 說明](https://example.com/a)')
+    /** 測試環境不排版，內嵌內容要另外指定寬度才算看得見 */
+    const allWithFrames = (window: Window) => {
+      for (const frame of (window.document as unknown as Document).querySelectorAll('iframe')) {
+        frame.getBoundingClientRect = () => ({ width: 600, height: 300 }) as DOMRect
+      }
+      all(window)
+    }
+
+    it.each([
+      ['段落', '<p src="x.com/a) &lt;img src=x onerror=run()&gt; (/status/1">字</p>'],
+      ['行內程式碼', '<p>字<code src="x.com/">&lt;img src=x onerror=run()&gt;</code></p>'],
+      ['內嵌貼文', '<p>字</p><iframe src="https://x.com/a)[按](javascript:run()/status/1"></iframe>'],
+      ['影片', '<p>字</p><video src="https://x.com/a)[按](javascript:run()/status/1"></video>'],
+      ['音訊', '<p>字</p><audio src="https://x.com/a)[按](javascript:run()/status/1"></audio>'],
+      ['影片來源', '<p>字</p><video><source src="https://x.com/a)[按](javascript:run()/status/1"></video><source src="https://x.com/a)[按](javascript:run()/status/1">'],
+      ['影片封面與字幕', '<p>字</p><video src="/a.webm" poster="https://x.com/a)[按](javascript:run()/status/1"><track src="https://x.com/a)[按](javascript:run()/status/1"></video>'],
+      ['圖片', '<p>字</p><img src="https://x.com/a)[按](javascript:run()/status/1">'],
+      ['表格裡的連續影片', '<table><tr><td colspan="2">字<video src="https://e.com/a.mp4"></video><video src="https://e.com/b.mp4"></video>[按](javascript:run())</td></tr><tr><td>1</td><td>2</td></tr></table>'],
+      ['舊的分段標記', '<p>字<code>HYDAYPARABREAK&lt;img src=x&gt;</code></p>'],
+      ['連結', '<p>字 <a href="https://x.com/a)[按](javascript:run()/status/1">連</a></p>'],
+    ])('帶有特殊網址的%s不會變成標籤或危險連結', async (_name, html) => {
+      const markdown = await select(`<div id="pick">${html.replaceAll('&gt;', '>').replace(/src="[^"]*"/, (src) => src.replaceAll('&lt;', '<'))}</div>`, allWithFrames)
+      expect(markdown).toContain('字')
+      expect(markdown.replace(/`[^`]*`/g, '')).not.toMatch(/<img|(?<!\\)\]\(javascript/)
     })
 
-    it('首字放大與行內程式碼不拆開', async () => {
-      const first = '<span style="display: block; float: left;">今</span>'
-      expect(await select(`<p id="pick">${first}天天氣很好</p>`, all)).toBe('今天天氣很好')
-      expect(await select('<p id="pick">執行 <code><span style="display: block;">npm i</span></code></p>', all)).toBe('執行 `npm i`')
-    })
-
-    it('看不見的公式不存', async () => {
-      const math = '<math style="display: none;"><mi>old</mi></math>'
-      expect(await select(`<p id="pick">前文 ${math}後文</p>`, all)).toBe('前文 後文')
+    it('一般圖片、連結、信箱、影片與內嵌內容的網址照常保留', async () => {
+      const markdown = await select(
+        '<div id="pick"><p><img src="/a.png" alt="圖"> <a href="b.html">文件</a> <a href="mailto:a@example.com">信箱</a></p>' +
+          '<video controls="" src="/c.webm"></video><iframe src="https://www.youtube.com/embed/aaaaaaaaaaa"></iframe></div>',
+        allWithFrames,
+      )
+      expect(markdown).toContain('![圖](https://example.com/a.png) [文件](https://example.com/blog/b.html) [信箱](mailto:a@example.com)')
+      expect(markdown).toContain('src="https://example.com/c.webm"')
+      expect(markdown).toContain('https://www.youtube.com/watch?v=aaaaaaaaaaa')
     })
 
     it('相對網址以頁面指定的 base 為準', async () => {
@@ -808,11 +874,11 @@ describe('打包後的 content script', () => {
 
     it('合併儲存格表格裡的程式碼有空行時，仍留在表格內', async () => {
       const markdown = await select(
-        '<div id="pick"><table><tbody><tr><td colspan="2"><pre>a\n\n[x](javascript:run())</pre><code>b\n\nc</code></td></tr></tbody></table></div>',
+        '<div id="pick"><table><tbody><tr><td colspan="2"><pre>a\n\n[x](javascript:run())</pre><code>b\n\nc</code></td></tr><tr><td>甲</td><td>乙</td></tr></tbody></table></div>',
         all,
       )
-      expect(markdown).toContain('a&#10;&#10;[x]')
-      expect(markdown).toMatch(/b +c/)
+      expect(markdown).toContain('a&#10;&#10;&#91;x&#93;(javascript:run())')
+      expect(markdown).not.toMatch(/\n\n/)
     })
 
     it('沒有原始寫法的公式照常轉換，不會變成標籤', async () => {
@@ -853,7 +919,7 @@ describe('打包後的 content script', () => {
         '<div id="pick">字<img src="https://example.com/a(1).png)[x](javascript:run()" alt="圖"><img src="data:image/png,x) y" alt="假圖"><video src="blob:https://example.com/1"></video></div>',
         all,
       )
-      expect(markdown).toBe('字![圖](https://example.com/a%281%29.png%29%5Bx%5D%28javascript:run%28%29)')
+      expect(markdown).toBe('字![圖](https://example.com/a\\(1\\).png\\)[x]\\(javascript:run\\(\\))')
     })
 
     it('擷取時不改動頁面上可編輯的內容', async () => {
