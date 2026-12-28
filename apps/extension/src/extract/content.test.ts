@@ -1,3 +1,4 @@
+import type { Window } from 'happy-dom'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { buildRawClipping } from '@hyday-capture/organize-engine'
 import { extractFromPage, packageExtension, removePackage, type Packaged } from './packagedContentScript'
@@ -245,6 +246,74 @@ describe('打包後的 content script', () => {
     it('免費文章不加任何說明', async () => {
       const { contentMarkdown } = await capture(paragraph)
       expect(contentMarkdown).not.toMatch(/付費|收聽/)
+    })
+  })
+
+  describe('擷取選取內容', () => {
+    const select = async (body: string, pick: (window: Window) => void, url = 'https://example.com/blog/post') => {
+      let after = ''
+      const response = await extractFromPage(packaged, {
+        url,
+        html: `<html><head><title>示範文章</title></head><body>${body}</body></html>`,
+        fetch: async () => new Response(''),
+        message: { type: 'HYDAY_EXTRACT_SELECTION' },
+        prepare: (window) => pick(window),
+        inspect: (window) => (after = window.document.body.innerHTML),
+      })
+      if (!response.ok) throw new Error(response.error)
+      expect(after).toBe(body)
+      return response.data.contentMarkdown
+    }
+    const all = (window: Window) =>
+      window.getSelection()!.selectAllChildren(window.document.getElementById('pick')!)
+
+    it('保留連結、粗體、清單、程式碼與圖片，相對網址補成完整網址', async () => {
+      const markdown = await select(
+        '<div id="pick"><p>參考 <a href="/docs">文件</a> 的 <strong>重點</strong></p><ul><li>甲</li><li>乙</li></ul>' +
+          '<pre><code>a = 1\nb = 2</code></pre><img src="photo.png" alt="示意圖"></div>',
+        all,
+      )
+      expect(markdown).toBe(
+        '參考 [文件](https://example.com/docs) 的 **重點**\n\n- 甲\n- 乙\n```\na = 1\nb = 2\n```\n' +
+          '![示意圖](https://example.com/blog/photo.png)',
+      )
+    })
+
+    it('只選取一部分時不多存沒選到的文字', async () => {
+      const markdown = await select('<p id="p">前面 <b>選到的粗體</b> 後面</p>', (window) => {
+        const paragraph = window.document.getElementById('p')!
+        const range = window.document.createRange()
+        range.setStart(paragraph.childNodes[1]!.firstChild!, 0)
+        range.setEnd(paragraph.childNodes[2]!, 2)
+        window.getSelection()!.addRange(range)
+      })
+      expect(markdown).toBe('**選到的粗體** 後')
+    })
+
+    it('選取清單中的幾項、或程式碼中的幾行時，仍是清單與程式碼', async () => {
+      const list = '<ol id="pick"><li>第一</li><li>第二</li></ol>'
+      expect(await select(list, all)).toBe('1. 第一\n2. 第二')
+      const code = '<pre><code id="pick">x = 1\n  y = 2</code></pre>'
+      expect(await select(code, all)).toBe('```\nx = 1\n  y = 2\n```')
+    })
+
+    it('不存畫面上看不見或不能選取的內容', async () => {
+      const markdown = await select(
+        '<div id="pick"><p>看得到</p><p style="display: none;">隱藏</p><span style="user-select: none;">行號</span><script>var a = 1</script></div>',
+        all,
+      )
+      expect(markdown).toBe('看得到')
+    })
+
+    it('保留換行的貼文維持分段', async () => {
+      const markdown = await select('<div id="pick" style="white-space: pre-wrap;">第一段\n\n第二段</div>', all)
+      expect(markdown).toBe('第一段\n\n第二段')
+    })
+
+    it('只選取圖片也能擷取', async () => {
+      expect(await select('<div id="pick"><img src="https://example.com/a.png" alt=""></div>', all)).toBe(
+        '![](https://example.com/a.png)',
+      )
     })
   })
 })
