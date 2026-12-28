@@ -132,15 +132,6 @@ function postsIn(scope: Element): HTMLElement[] {
   )
 }
 
-/** 單篇貼文的網址只認那一篇，對不到就不存，避免存成別人的貼文 */
-function findSingle(posts: HTMLElement[], page: Permalink, inModal: boolean): HTMLElement | undefined {
-  const matched = posts.find((post) => permalinkOf(post)?.id === page.id)
-  if (matched) return matched
-  // 視窗就是為這個網址開的；影片貼文的時間連結指向影片，讀不到貼文網址
-  const [only] = posts
-  return inModal && posts.length === 1 && only && !permalinkOf(only) ? only : undefined
-}
-
 function distanceFromCenter(el: Element, center: number): number {
   const { top, bottom } = el.getBoundingClientRect()
   return top <= center && bottom >= center ? 0 : Math.min(Math.abs(top - center), Math.abs(bottom - center))
@@ -156,9 +147,12 @@ function messagesIn(article: HTMLElement): HTMLElement[] {
   const outermost = marked.filter((el) => !marked.some((other) => other !== el && other.contains(el)))
   if (outermost.length > 0) return outermost
 
+  const time = timeLink(article)
   const [longest] = Array.from(article.querySelectorAll<HTMLElement>('[dir="auto"]'))
     .filter(ownedBy(article))
     .filter((el) => !el.closest('a, h2, h3, h4, [role="button"]') && !el.querySelector(ARTICLE) && el.textContent?.trim())
+    // 貼文沒有文字時，剩下的是時間與公開對象
+    .filter((el) => !(time && el.contains(time)))
     .sort((a, b) => (b.textContent ?? '').length - (a.textContent ?? '').length)
   return longest ? [longest] : []
 }
@@ -203,6 +197,14 @@ function messageHtml(message: HTMLElement, base: string): string {
   return clone.innerHTML
 }
 
+/**
+ * 分享貼文裡原作者的名稱區塊。分享者的時間連結在兩個名稱之間；
+ * 沒有的話，兩個名稱都屬於同一篇的標頭，例如社團與作者
+ */
+function originalAuthor(article: Element): Element | undefined {
+  return timeLink(article) && authorBlocks(article)[1]
+}
+
 function nameIn(block: Element | undefined): string | undefined {
   return (block?.querySelector('a') ?? block)?.textContent?.trim() || undefined
 }
@@ -221,12 +223,20 @@ function titleFrom(markdown: string, author: string | undefined): string {
   return author ? `${author} 的貼文` : 'Facebook 貼文'
 }
 
-type PostText = { title: string; markdown: string }
+function profileUrl(block: Element | undefined): string | undefined {
+  const link = block?.querySelector('a')
+  const href = link && loadedHref(link)
+  if (!href) return undefined
+  const { pathname, searchParams } = new URL(href)
+  const id = pathname === '/profile.php' ? searchParams.get('id') : null
+  return `https://www.facebook.com${pathname}${id ? `?id=${id}` : ''}`
+}
+
+type PostText = { title: string; markdown: string; hasText: boolean }
 
 async function textOf(article: HTMLElement, pageUrl: string): Promise<PostText> {
-  const [author, second] = authorBlocks(article)
-  // 分享者的時間連結在兩個名稱之間；沒有的話，兩個名稱都屬於同一篇的標頭，例如社團與作者
-  const original = timeLink(article) && second
+  const [author] = authorBlocks(article)
+  const original = originalAuthor(article)
   const toMarkdown = await loadMarkdownConverter()
   const restore = hardenParagraphs(article.ownerDocument)
   let parts: { html: string; shared: boolean }[]
@@ -238,20 +248,21 @@ async function textOf(article: HTMLElement, pageUrl: string): Promise<PostText> 
   } finally {
     restore()
   }
-  const blocks: string[] = []
-  let sharedNoted = false
-  let firstText = ''
-  for (const { html, shared } of parts) {
-    const text = applyParagraphBreaks(toMarkdown(html, pageUrl)).replace(/^(\s*)#/gm, '$1\\#')
-    if (!text) continue
-    firstText ||= text
-    if (shared && !sharedNoted) {
-      blocks.push(`> 以下是分享的貼文，原作者：${nameIn(original) ?? '未知'}`)
-      sharedNoted = true
-    }
-    blocks.push(text)
+  const texts = parts
+    .map(({ html, shared }) => ({
+      shared,
+      text: applyParagraphBreaks(toMarkdown(html, pageUrl)).replace(/^(\s*)#/gm, '$1\\#'),
+    }))
+    .filter(({ text }) => text)
+  const own = texts.filter(({ shared }) => !shared).map(({ text }) => text)
+  const shared = texts.filter(({ shared }) => shared).map(({ text }) => text)
+  // 分享的內容可能只有圖片，一樣要註明是誰的
+  const credit = original ? [`> 以下是分享的貼文，原作者：${nameIn(original) ?? '未知'}`] : []
+  return {
+    title: titleFrom(texts[0]?.text ?? '', nameIn(author)),
+    markdown: [...own, ...credit, ...shared].join('\n\n'),
+    hasText: texts.length > 0,
   }
-  return { title: titleFrom(firstText, nameIn(author)), markdown: blocks.join('\n\n') }
 }
 
 /** 選取的文字在哪一篇貼文裡，就用那一篇的網址、標題與作者 */
@@ -264,16 +275,14 @@ export async function readSelectedPost(
   let article = inner
   for (let outer = inner; outer; outer = outer.parentElement?.closest<HTMLElement>(ARTICLE)) article = outer
   if (!article) return undefined
-  const [block] = authorBlocks(article)
+  const original = originalAuthor(article)
+  const block = original && selected?.parentElement && isAfter(selected.parentElement, original)
+    ? original
+    : authorBlocks(article)[0]
   const author = article === inner ? nameIn(block) : undefined
-  // 讀不到貼文網址時記作者的頁面，不記目前網址：那可能是另一篇貼文
-  const profile = block?.querySelector('a')
-  const profileHref = profile && loadedHref(profile)
   return {
-    url:
-      permalinkOf(article)?.url ??
-      videoIn(article) ??
-      (profileHref ? new URL(new URL(profileHref).pathname, 'https://www.facebook.com').href : pageUrl),
+    // 讀不到貼文網址時記作者的頁面，不記目前網址：那可能是另一篇貼文
+    url: permalinkOf(article)?.url ?? videoIn(article) ?? profileUrl(authorBlocks(article)[0]) ?? pageUrl,
     title: (await textOf(article, pageUrl)).title,
     ...(author && { author }),
   }
@@ -284,14 +293,16 @@ export async function extractFacebookPost(
   pageUrl: string,
 ): Promise<FacebookPost | undefined> {
   const page = permalink(pageUrl)
-  const modal = openModal(document)
-  const posts = postsIn(modal ?? document.querySelector('[role="main"]') ?? document.body)
-  const article = page ? findSingle(posts, page, modal !== undefined) : closestToCenter(posts, document)
+  const posts = postsIn(openModal(document) ?? document.querySelector('[role="main"]') ?? document.body)
+  // 單篇貼文的網址只認那一篇，對不到就不存，避免存成別人的貼文
+  const article = page
+    ? posts.find((post) => permalinkOf(post)?.id === page.id)
+    : closestToCenter(posts, document)
   if (!article) return undefined
   const own = ownedBy(article)
 
   const expanded = await expand(article)
-  const { title, markdown: text } = await textOf(article, pageUrl)
+  const { title, markdown: text, hasText } = await textOf(article, pageUrl)
 
   const images = new Set(
     Array.from(article.querySelectorAll('img'))
@@ -309,14 +320,14 @@ export async function extractFacebookPost(
   const video = videoIn(article)
   const contentMarkdown = [
     text,
-    text && !expanded ? '> 內文沒有完整展開，筆記只包含頁面上顯示的部分' : '',
+    hasText && !expanded ? '> 內文沒有完整展開，筆記只包含頁面上顯示的部分' : '',
     video,
     ...Array.from(images, (src) => `![](${src})`),
     images.size > 0 && hidden ? `> 相簿另有 ${hidden} 張圖片未顯示在頁面上，因此沒有存入筆記` : '',
   ]
     .filter(Boolean)
     .join('\n\n')
-  if (!contentMarkdown) return undefined
+  if (!hasText && !video && images.size === 0) return undefined
 
   const author = nameIn(authorBlocks(article)[0])
   return {
