@@ -47,6 +47,13 @@ describe('rawClippingFilename', () => {
 })
 
 describe('retitleRawClipping', () => {
+  it('標題與作者裡的 $ 不會當成樣板展開', () => {
+    const markdown = "---\ntitle: 舊\nauthor: \"$' 作者\"\n---\n\n正文"
+    expect(retitleRawClipping(markdown, "賺 $& 的方法 (2)")).toBe(
+      "---\ntitle: 賺 $& 的方法 (2)\nauthor: \"$' 作者\"\n---\n\n正文",
+    )
+  })
+
   it('撞名改名後 frontmatter 的 title 跟著改，內文不動', () => {
     const out = buildRawClipping({ extracted: fixture(), now: NOW })
     const renamed = retitleRawClipping(out.markdown, '為什麼 SQLite 不需要伺服器 (2)')

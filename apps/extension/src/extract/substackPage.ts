@@ -3,11 +3,10 @@
  *
  * 節目說明常常只有幾句，直接抽取整頁會混入讀者留言，所以只取說明，再補上音訊頁面連結
  */
-import { PARAGRAPH_BREAK_TOKEN } from '@hyday-capture/organize-engine'
 import { articleSource } from './articlePage'
 import { parseWithDefuddle } from './defuddle'
 import { hardenParagraphs } from './hardenParagraphs'
-import { loadMarkdownConverter } from './markdownConverter'
+import { markdownFrom, parseHtml } from './markdownConverter'
 import type { Page, Source } from './source'
 
 const PODCAST_BODY = '.podcast-post .available-content .body.markup'
@@ -58,15 +57,15 @@ function oneLine(text: string | null | undefined): string {
   return (text ?? '').replace(/\s+/g, ' ').trim()
 }
 
-/** 只比對文字，不受分段標記與空白影響 */
+/** 只比對文字，不受空白影響 */
 function compact(text: string): string {
-  return text.replaceAll(PARAGRAPH_BREAK_TOKEN, '').replace(/\s+/g, '')
+  return text.replace(/\s+/g, '')
 }
 
 async function heading(text: string, { document, url }: Page): Promise<string> {
   const h3 = document.createElement('h3')
   h3.textContent = text
-  return (await loadMarkdownConverter())(h3.outerHTML, url)
+  return markdownFrom(parseHtml(h3.outerHTML), url)
 }
 
 export const substackPodcastSource: Source = {

@@ -6,10 +6,10 @@
  */
 import type { ExtractedContent } from '@hyday-capture/organize-engine'
 import { normalizeExtractedMarkdown } from './contentExtraction'
-import { hardenParagraphs, preservesNewlines } from './hardenParagraphs'
-import { loadMarkdownConverter } from './markdownConverter'
+import { preservesNewlines } from './hardenParagraphs'
+import { splitLineBreaks } from './htmlBlocks'
+import { markdownFrom } from './markdownConverter'
 import type { Page } from './source'
-import { withoutCollectionEmbeds } from './youtubeCollection'
 
 export type ExtractedPageMetadata = Omit<ExtractedContent, 'contentMarkdown'>
 
@@ -17,33 +17,35 @@ const MARK = 'data-hyday-selection'
 /** 小於這個寬度的是表情與圖示，存文字說明就好 */
 const MAX_ICON_WIDTH = 50
 const KEPT_ATTRIBUTES = new Set([
-  'href', 'src', 'alt', 'colspan', 'rowspan', 'start', 'controls',
+  'alt', 'colspan', 'rowspan', 'start', 'controls',
   // 數學式的原始寫法
   'alttext', 'encoding', 'display',
 ])
+/** 網址只留在前面檢查過協定的元素上，轉換器會處理任何元素的 src */
+const CHECKED_URLS = 'a[href], img[src], source[src], iframe[src], video[src], audio[src]'
 /** 只選到內部時，要連外層一起帶上，才看得出是清單、表格或強調的文字 */
 const WRAPPERS = 'ul, ol, table, thead, tbody, tr, a, strong, b, em, i, code, del, s'
 /** 沒有對應的 Markdown，或是使用者看不到的內容 */
 const DROPPED =
-  'script, style, noscript, template, svg, select, textarea, object, embed, base, link, meta, ' +
+  'script, style, title, noscript, template, svg, select, textarea, object, embed, base, link, meta, ' +
   'xmp, noembed, noframes, plaintext, mglyph, malignmark, .cm-gutters'
 /** 數學式：看得見的排版與給輔助工具讀的原始寫法放在一起，兩者要一起選到 */
 const FORMULA = '.katex, mjx-container'
+/** 轉換器當成區塊的元素，其他元素都當成行內 */
+const CONVERTER_BLOCKS =
+  'address, article, aside, blockquote, center, dd, div, dl, dt, fieldset, figcaption, figure, footer, form, ' +
+  'h1, h2, h3, h4, h5, h6, header, li, main, nav, ol, p, section, table, tbody, td, tfoot, th, thead, tr, ul'
 /** 程式碼區塊，包含網頁上的 CodeMirror 編輯器 */
 const CODE_BLOCK = 'pre, .cm-content'
 /** 轉換器會轉成網址或嵌入語法的影片與貼文，其他 iframe 改成連結 */
 const EMBED_HOST = /(^|\.)(youtube(-nocookie)?\.com|youtu\.be|twitter\.com|x\.com)$/i
-/** 本來不分行的標籤，含自訂元素 */
-const INLINE_TAG = /^(A|ABBR|B|BUTTON|CITE|EM|FONT|I|LABEL|MARK|Q|S|SMALL|SPAN|STRONG|TIME|U)$|-/
-/** 在 Markdown 中只能寫成一行的內容 */
-const SINGLE_LINE = 'a, h1, h2, h3, h4, h5, h6, td, th, strong, b, em, i'
 const LINE_DISPLAY = /^(block|flex|grid|table-row|list-item)$/
 /** 轉換器會移除開頭的一級標題，先放一段文字擋在前面 */
 const LEAD = 'HYDAYSELECTIONSTART'
 
 function markFor(el: Element, range: Range, view: Window): string | undefined {
   // 數學式的原始寫法一定不顯示、也不能選取，但要靠它轉成公式
-  if (el.parentElement?.closest('math')) return undefined
+  if (el.closest('math')) return undefined
   // 影片的來源網址本來就不顯示，看影片本身是否看得見
   if (el.tagName === 'SOURCE') return undefined
   const { display, visibility, userSelect, contentVisibility } = view.getComputedStyle(el)
@@ -55,19 +57,7 @@ function markFor(el: Element, range: Range, view: Window): string | undefined {
   if (el.tagName === 'IMG') return imageMark(el as HTMLImageElement)
   if (el.tagName === 'OL') return `start:${firstNumber(el as HTMLOListElement, range)}`
   if (el.closest(CODE_BLOCK)) return !el.matches(CODE_BLOCK) && LINE_DISPLAY.test(display) ? 'line' : undefined
-  const marks = [preservesNewlines(el) && !el.closest('code') && 'pre', lineMark(el, display, view)]
-  return marks.filter(Boolean).join(' ') || undefined
-}
-
-/** 靠樣式分行或分欄的行內元素，複製後失去樣式，前後的文字會黏在一起 */
-function lineMark(el: Element, display: string, view: Window): 'block' | 'gap' | undefined {
-  if (!INLINE_TAG.test(el.tagName) || !LINE_DISPLAY.test(display) || el.parentElement?.closest(`${FORMULA}, code`)) return undefined
-  // 不佔版面或浮動的元素，例如給輔助工具讀的公式與首字放大，不會讓前後文字分行
-  const style = view.getComputedStyle(el)
-  if (/absolute|fixed/.test(style.position) || /left|right/.test(style.getPropertyValue('float'))) return undefined
-  const parent = el.parentElement && view.getComputedStyle(el.parentElement)
-  const sideBySide = parent && (/grid/.test(parent.display) || (/flex/.test(parent.display) && !parent.flexDirection.startsWith('column')))
-  return sideBySide || el.parentElement?.closest(SINGLE_LINE) ? 'gap' : 'block'
+  return preservesNewlines(el) && !el.closest('code') ? 'pre' : undefined
 }
 
 /** 複製之後讀不到實際載入的圖片網址，先記下來 */
@@ -160,17 +150,12 @@ function webUrl(href: string | null, base: string, protocols = /^https?:$/): str
   return protocols.test(url.protocol) ? url.href : undefined
 }
 
-function percentEncode(char: string): string {
-  return `%${char.charCodeAt(0).toString(16).toUpperCase()}`
-}
-
 function tidyImage(img: HTMLImageElement, pageUrl: string): void {
   const alt = img.alt.replace(/[[\]<>\s]+/g, ' ').trim()
   const mark = img.getAttribute(MARK) ?? `src:${img.getAttribute('src') ?? ''}`
   if (mark === 'icon') return img.replaceWith(img.alt)
   const src = mark.startsWith('src:') ? mark.slice(4) : ''
-  // 轉換器不編碼圖片網址，括號會提早結束圖片語法
-  const url = /^data:image\/[\w.+-]+;base64,[\w+/=]+$/.test(src) ? src : webUrl(src, pageUrl)?.replace(/[()[\]]/g, percentEncode)
+  const url = /^data:image\/[\w.+-]+;base64,[\w+/=]+$/.test(src) ? src : webUrl(src, pageUrl)
   if (!url) return img.remove()
   img.setAttribute('src', url)
   img.setAttribute('alt', alt)
@@ -219,6 +204,15 @@ function codeText(node: Node, before = ''): string {
   return text
 }
 
+/** 轉換器會修剪行內元素的頭尾，程式碼區塊在裡面時，開頭的記號會接在文字後面，區塊就會提早結束 */
+function unwrapInline(pre: Element): void {
+  for (let el = pre.parentElement; el && el.tagName !== 'BODY'; ) {
+    const parent = el.parentElement
+    if (!el.matches(CONVERTER_BLOCKS)) el.replaceWith(...el.childNodes)
+    el = parent
+  }
+}
+
 function tidy(doc: Document, pageUrl: string, preserveNewlines: boolean): void {
   for (const el of doc.querySelectorAll(`[${MARK}="skip"], ${DROPPED}`)) el.remove()
   for (const details of doc.querySelectorAll('details:not([open])')) {
@@ -230,15 +224,6 @@ function tidy(doc: Document, pageUrl: string, preserveNewlines: boolean): void {
   }
   // iframe 裡的文字輸出成 HTML 時不跳脫，轉換器再解析時會變成真的標籤
   for (const frame of doc.querySelectorAll('iframe')) frame.replaceChildren()
-  for (const el of doc.querySelectorAll(`[${MARK}~="gap"]`)) {
-    el.before(' ')
-    el.after(' ')
-  }
-  for (const el of doc.querySelectorAll(`[${MARK}~="block"]`)) {
-    const line = doc.createElement('div')
-    el.replaceWith(line)
-    line.append(el)
-  }
   for (const img of doc.querySelectorAll('img')) tidyImage(img, pageUrl)
   for (const a of doc.querySelectorAll('a')) {
     const url = webUrl(a.getAttribute('href'), pageUrl, /^(https?|mailto):$/)
@@ -247,6 +232,8 @@ function tidy(doc: Document, pageUrl: string, preserveNewlines: boolean): void {
     else if (url) a.setAttribute('href', url)
     else a.replaceWith(...a.childNodes)
   }
+  // 標題只能有一行
+  for (const br of doc.querySelectorAll(':is(h1, h2, h3, h4, h5, h6) br')) if (!br.closest('pre')) br.replaceWith(' ')
   for (const formula of doc.querySelectorAll('.katex-html')) {
     if (formula.parentElement?.querySelector('.katex-mathml')) formula.remove()
   }
@@ -262,8 +249,9 @@ function tidy(doc: Document, pageUrl: string, preserveNewlines: boolean): void {
     const url = webUrl(media.getAttribute('src') ?? media.getAttribute('data-src'), pageUrl)
     if (url) media.setAttribute('src', url)
     else media.removeAttribute('src')
-    if (/^(VIDEO|AUDIO|SOURCE)$/.test(media.tagName) && !url && !media.querySelector('source')) media.remove()
-    if (media.tagName !== 'IFRAME' || (url && EMBED_HOST.test(new URL(url).hostname))) continue
+    // 公式裡的元素 tagName 是小寫
+    if (/^(video|audio|source)$/.test(media.localName) && !url && !media.querySelector('source')) media.remove()
+    if (media.localName !== 'iframe' || (url && EMBED_HOST.test(new URL(url).hostname))) continue
     const link = doc.createElement('a')
     if (url) link.href = url
     link.textContent = url ?? ''
@@ -283,27 +271,13 @@ function tidy(doc: Document, pageUrl: string, preserveNewlines: boolean): void {
     const pre = doc.createElement('pre')
     pre.append(code)
     block.replaceWith(pre)
+    unwrapInline(pre)
   }
-  const blocks = preserveNewlines ? [doc.body] : doc.querySelectorAll(`[${MARK}~="pre"]`)
+  const blocks = preserveNewlines ? [doc.body] : doc.querySelectorAll(`[${MARK}="pre"]`)
   for (const text of Array.from(blocks).flatMap((block) => textNodes(block))) {
     const lines = text.data.split(/\n+/)
     if (lines.length > 1 && !text.parentElement?.closest('pre')) {
       text.replaceWith(...lines.flatMap((line, i) => (i ? [doc.createElement('br'), line] : [line])))
-    }
-  }
-  // 轉換器只轉儲存格，表格標題要移到表格前面；留成 HTML 的表格本來就保留標題
-  for (const caption of doc.querySelectorAll('table:not(:has([colspan], [rowspan], table)) > caption')) {
-    const title = doc.createElement('p')
-    title.append(...caption.childNodes)
-    caption.parentElement!.before(title)
-    caption.remove()
-  }
-  // 有合併儲存格的表格會留成 HTML，轉換器還會把文字裡的標籤還原成真的標籤
-  for (const table of doc.querySelectorAll('table:has([colspan], [rowspan]):not(:has(table))')) {
-    for (const text of textNodes(table)) {
-      text.data = text.data.replaceAll('&', '&#38;').replaceAll('<', '&#60;')
-      // HTML 遇到空行就結束，後面的內容會變成 Markdown
-      text.data = text.data.replaceAll('\n', text.parentElement?.closest('pre') ? '&#10;' : ' ')
     }
   }
   for (const list of doc.querySelectorAll(`[${MARK}^="start:"]`)) {
@@ -315,7 +289,7 @@ function tidy(doc: Document, pageUrl: string, preserveNewlines: boolean): void {
       // 其他 class 會讓轉換器把程式碼當成公式
       const language = name === 'class' && el.tagName === 'CODE' ? el.className.match(/\blang(uage)?-\S+/)?.[0] : undefined
       if (language) el.className = language
-      else if (!KEPT_ATTRIBUTES.has(name)) el.removeAttribute(name)
+      else if (!KEPT_ATTRIBUTES.has(name) && !(/^(href|src)$/.test(name) && el.matches(CHECKED_URLS))) el.removeAttribute(name)
     }
   }
 }
@@ -374,13 +348,19 @@ export async function selectionMarkdown({ document, url }: Page): Promise<string
   // 轉換器會重新解析一次 HTML。先解析再清理，兩邊看到的元素才會相同
   detached.body.innerHTML = detached.body.innerHTML
   // 相對網址以頁面的 base 為準，不一定是頁面自己的網址
-  tidy(detached, document.baseURI, preservesNewlines(root) && !root.closest(`${CODE_BLOCK}, code`))
-  hardenParagraphs(detached)
+  tidy(detached, document.baseURI, markFor(root, range, view) === 'pre')
+  splitLineBreaks(detached)
 
-  const toMarkdown = await loadMarkdownConverter()
-  const html = withoutCollectionEmbeds(`<p>${LEAD}</p>${detached.body.innerHTML}`)
-  const markdown = toMarkdown(html, url).replace(new RegExp(`^${LEAD}\\n*`), '')
-  return markdown.trim() ? normalizeExtractedMarkdown(markdown, url) : text || undefined
+  const lead = detached.createElement('p')
+  lead.textContent = LEAD
+  detached.body.prepend(lead)
+  const markdown = (await markdownFrom(detached, url)).replace(new RegExp(`^${LEAD}\\n*`), '')
+  if (markdown) return normalizeExtractedMarkdown(markdown)
+  // 只選到圖表裡的文字時沒有可轉換的內容。文字同樣經過轉換器，不讓它變成標籤
+  detached.body.replaceChildren(
+    ...text.split(/\n+/).map((line) => Object.assign(detached.createElement('p'), { textContent: line })),
+  )
+  return (await markdownFrom(detached, url)) || undefined
 }
 
 /** 以頁面抽到的 metadata 包住使用者選取的正文，避免選取入口遺失作者等欄位。 */
