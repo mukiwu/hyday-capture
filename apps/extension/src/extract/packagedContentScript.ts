@@ -4,13 +4,14 @@
  * 打包會縮短類別與函式名稱，直接測原始碼看不出依賴名稱的錯誤
  * （2026-12-28 實案：YouTube 章節因此從未出現在已發佈的版本）。
  */
-import { mkdtemp, readdir, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 import { Window } from 'happy-dom'
 import { build } from 'vite'
 import type { ExtractMessage, ExtractResponse } from './content'
+import { CONTENT_SCRIPT_FILE } from './contentScriptFile'
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url))
 const PAGE_GLOBALS = [
@@ -24,22 +25,18 @@ const PAGE_GLOBALS = [
   'MutationObserver',
 ] as const
 
-export type Packaged = { dir: string; entry: string }
+export type Packaged = { dir: string; code: string }
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>
 
 export async function packageExtension(): Promise<Packaged> {
   const dir = await mkdtemp(join(tmpdir(), 'hyday-capture-'))
   await build({ root: ROOT, logLevel: 'silent', build: { outDir: dir, emptyOutDir: true } })
-  const entry = (await readdir(join(dir, 'assets'))).find((name) => /^content\.ts-(?!loader).*\.js$/.test(name))
-  if (!entry) throw new Error('打包結果裡找不到 content script')
-  return { dir, entry: join(dir, 'assets', entry) }
+  return { dir, code: await readFile(join(dir, CONTENT_SCRIPT_FILE), 'utf8') }
 }
 
 export async function removePackage(packaged: Packaged | undefined): Promise<void> {
   if (packaged) await rm(packaged.dir, { recursive: true, force: true })
 }
-
-let runs = 0
 
 /** 在指定網址與 HTML 的頁面上送出擷取訊息（預設整頁），回傳 content script 的回應 */
 export async function extractFromPage(
@@ -79,8 +76,8 @@ export async function extractFromPage(
     runtime: { onMessage: { addListener: (fn: Listener) => (listener = fn) } },
   })
   try {
-    // 查詢字串讓每次都重新執行模組，不沿用前一頁註冊的 listener
-    await import(/* @vite-ignore */ `${pathToFileURL(packaged.entry).href}?run=${runs++}`)
+    // 和瀏覽器載入單一檔案的方式相同，以一般 script 執行
+    new Function(packaged.code)()
     const response = await new Promise<ExtractResponse>((resolve, reject) => {
       if (!listener) return reject(new Error('content script 沒有註冊訊息 listener'))
       listener(page.message ?? { type: 'HYDAY_EXTRACT' }, undefined, resolve)

@@ -157,7 +157,7 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-/** 等背景分頁載入完成（content script 在 document_idle 注入，約在 complete 前後就緒） */
+/** 等背景分頁載入完成。剛開啟時停在空白頁，狀態也是 complete，要等目標頁面本身完成 */
 function waitForTabComplete(tabId: number, timeoutMs = 15000): Promise<void> {
   return new Promise((resolve, reject) => {
     const cleanup = (): void => {
@@ -168,8 +168,10 @@ function waitForTabComplete(tabId: number, timeoutMs = 15000): Promise<void> {
       cleanup()
       reject(new CaptureError('LINK_LOAD_TIMEOUT', '連結載入逾時，無法擷取'))
     }, timeoutMs)
-    const onUpdated = (id: number, info: chrome.tabs.OnUpdatedInfo): void => {
-      if (id === tabId && info.status === 'complete') {
+    const isLoaded = (tab: chrome.tabs.Tab): boolean =>
+      tab.status === 'complete' && /^https?:/.test(tab.url ?? '')
+    const onUpdated = (id: number, _info: chrome.tabs.OnUpdatedInfo, tab: chrome.tabs.Tab): void => {
+      if (id === tabId && isLoaded(tab)) {
         cleanup()
         resolve()
       }
@@ -177,7 +179,7 @@ function waitForTabComplete(tabId: number, timeoutMs = 15000): Promise<void> {
     chrome.tabs.onUpdated.addListener(onUpdated)
     // 監聽器掛上前可能已經 complete，補查一次避免漏接
     void chrome.tabs.get(tabId).then((t) => {
-      if (t.status === 'complete') {
+      if (isLoaded(t)) {
         cleanup()
         resolve()
       }
@@ -185,7 +187,7 @@ function waitForTabComplete(tabId: number, timeoutMs = 15000): Promise<void> {
   })
 }
 
-/** content script 剛注入時可能還沒掛好 listener，重試幾次補過 race */
+/** 分頁載入後可能還會轉址，連線中斷或內容不同時重試幾次 */
 async function requestExtractionWithRetry(
   tabId: number,
   opts?: { selectionOnly?: boolean },

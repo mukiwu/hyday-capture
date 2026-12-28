@@ -1,6 +1,7 @@
 import { Window } from 'happy-dom'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { extractFromPage, packageExtension, removePackage, type Packaged } from '../extract/packagedContentScript'
+import { CONTENT_SCRIPT_FILE } from '../extract/contentScriptFile'
 import { getVaultDirHandle } from '../storage/dirHandle'
 import { BACKGROUND_STATUS_KEY, type BackgroundCaptureStatus } from './backgroundStatus'
 import { CAPTURE_PAGE_COMMAND, MENU_IDS } from './plan'
@@ -31,6 +32,8 @@ const articleHtml = `<html><head><title>示範文章</title></head><body><articl
   <iframe src="https://www.youtube.com/embed/videoseries?list=PLdemo"></iframe><p id="text">中段文字</p>${paragraph}</article></body></html>`
 
 let html: string
+let restricted: boolean
+let injections: number
 /** 右鍵擷取連結時，分頁載入後轉到的網址 */
 let redirect: string | undefined
 let files: Map<string, string>
@@ -67,6 +70,7 @@ function installChrome(activeUrl: string): void {
     return new Response('', { status: 500 })
   })
   const tabs = new Map([[1, activeUrl]])
+  const injected = new Set<number>()
   const event = (key?: 'menu' | 'command') => ({
     addListener: (fn: Listener) => key && (on[key] = fn),
     removeListener: () => {},
@@ -84,6 +88,14 @@ function installChrome(activeUrl: string): void {
         onChanged: event(),
       },
     },
+    scripting: {
+      executeScript: async ({ target, files }: { target: { tabId: number }; files: string[] }) => {
+        expect(files).toEqual([CONTENT_SCRIPT_FILE])
+        if (restricted) throw new Error('Cannot access a chrome:// URL')
+        injected.add(target.tabId)
+        injections += 1
+      },
+    },
     tabs: {
       query: async () => [{ id: 1, url: activeUrl }],
       create: async ({ url }: { url: string }) => {
@@ -91,11 +103,13 @@ function installChrome(activeUrl: string): void {
         tabs.set(2, redirect ?? url)
         return { id: 2 }
       },
-      get: async () => ({ status: 'complete' }),
+      get: async (id: number) => ({ status: 'complete', url: tabs.get(id) }),
       remove: async () => {},
       onUpdated: event(),
-      sendMessage: (id: number, message: never) =>
-        extractFromPage(packaged, {
+      // 頁面上平常沒有擷取程式，注入之後才收得到訊息
+      sendMessage: async (id: number, message: never) => {
+        if (!injected.has(id)) throw new Error('Could not establish connection. Receiving end does not exist.')
+        return extractFromPage(packaged, {
           url: tabs.get(id)!,
           html,
           message,
@@ -104,7 +118,8 @@ function installChrome(activeUrl: string): void {
             return new Response('{}', { status: 500 })
           },
           prepare: (window) => window.getSelection()!.selectAllChildren(window.document.getElementById('text')!),
-        }),
+        })
+      },
     },
   })
 }
@@ -123,17 +138,22 @@ async function backgroundResult(): Promise<BackgroundCaptureStatus> {
 const menu = (menuItemId: string, linkUrl?: string) => () =>
   on.menu({ menuItemId, linkUrl } as never, { id: 1 } as never)
 
+async function popupResult(): Promise<{ className: string; textContent: string }> {
+  popupWindow = new Window({ url: 'chrome-extension://demo/popup.html' })
+  popupWindow.document.body.innerHTML = '<div id="status"></div>'
+  vi.stubGlobal('document', popupWindow.document)
+  vi.stubGlobal('window', popupWindow)
+  await import('../popup/main')
+  const status = popupWindow.document.getElementById('status')!
+  await vi.waitFor(() => expect(status.className).toMatch(/^(ok|warn|err)$/), { timeout: 5_000 })
+  return status
+}
+
 /** 每個入口擷取指定網址，回傳使用者看到的錯誤說明；成功時回 undefined */
 const entries: Record<string, (url: string) => Promise<string | undefined>> = {
   工具列圖示: async (url) => {
     installChrome(url)
-    popupWindow = new Window({ url: 'chrome-extension://demo/popup.html' })
-    popupWindow.document.body.innerHTML = '<div id="status"></div>'
-    vi.stubGlobal('document', popupWindow.document)
-    vi.stubGlobal('window', popupWindow)
-    await import('../popup/main')
-    const status = popupWindow.document.getElementById('status')!
-    await vi.waitFor(() => expect(status.className).toMatch(/^(ok|warn|err)$/), { timeout: 5_000 })
+    const status = await popupResult()
     return status.className === 'err' ? status.textContent : undefined
   },
   快捷鍵: (url) => background(url, () => on.command(CAPTURE_PAGE_COMMAND as never, { id: 1 } as never)),
@@ -154,6 +174,8 @@ beforeEach(() => {
   vi.resetModules()
   vi.spyOn(console, 'error').mockImplementation(() => {})
   html = youtubeHtml
+  restricted = false
+  injections = 0
   redirect = undefined
   files = new Map()
   fetched = []
@@ -202,6 +224,23 @@ it('文章內嵌播放清單時照常存成筆記，不計入未能保存的圖�
   expect([...files.values()].join()).not.toMatch(/youtube|iframe/)
   expect(session[BACKGROUND_STATUS_KEY]).toMatchObject({ skippedImages: 0 })
   expect(fetched).toEqual([])
+})
+
+it('瀏覽器不允許擷取的頁面，說明原因且不寫筆記', async () => {
+  restricted = true
+  expect(await entries['快捷鍵']!('chrome://settings/')).toBe(
+    '無法擷取這個頁面，瀏覽器設定頁、線上應用程式商店與未允許存取的網站都不支援',
+  )
+  expect(files.size).toBe(0)
+})
+
+it('同一個分頁再次擷取時不重複載入擷取程式', async () => {
+  await entries['快捷鍵']!(VIDEO_IN_LIST)
+  session = {}
+  on.command(CAPTURE_PAGE_COMMAND as never, { id: 1 } as never)
+  await backgroundResult()
+  expect(files.size).toBe(1)
+  expect(injections).toBe(1)
 })
 
 it('右鍵擷取播放清單連結時不另開分頁', async () => {
