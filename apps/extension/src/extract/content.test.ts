@@ -563,6 +563,16 @@ describe('打包後的 content script', () => {
     })
   })
 
+  it('頁面載入中連按而載入兩次時，只註冊一次', async () => {
+    const response = await extractFromPage(packaged, {
+      url: 'https://example.com/post',
+      html: '<html><head><title>示範文章</title></head><body><article><p>內文</p></article></body></html>',
+      fetch: async () => new Response(''),
+      loads: 2,
+    })
+    expect(response).toMatchObject({ ok: true })
+  })
+
   describe('擷取選取內容', () => {
     const select = async (body: string, pick: (window: Window) => void, url = 'https://example.com/blog/post') => {
       let html = ''

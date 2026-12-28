@@ -24,13 +24,6 @@
     "service_worker": "src/background/index.ts",
     "type": "module"
   },
-  "content_scripts": [
-    {
-      "matches": ["<all_urls>"],
-      "js": ["src/extract/content.ts"],
-      "run_at": "document_idle"
-    }
-  ],
   "commands": {
     "capture-page": {
       "suggested_key": {
@@ -41,6 +34,6 @@
     }
   },
   "homepage_url": "https://github.com/mukiwu/hyday-capture",
-  "permissions": ["storage", "contextMenus", "declarativeNetRequestWithHostAccess"],
+  "permissions": ["storage", "contextMenus", "declarativeNetRequestWithHostAccess", "scripting"],
   "host_permissions": ["<all_urls>"]
 }

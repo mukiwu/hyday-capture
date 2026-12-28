@@ -11,7 +11,7 @@ import {
   writeClippingToVault,
   type WriteResult,
 } from '../fs/writeNote'
-import { requestExtraction } from '../extract/requestExtraction'
+import { pageNotAllowed, requestExtraction } from '../extract/requestExtraction'
 import { UNSUPPORTED_COLLECTION } from '../extract/youtubeCollection'
 import { localizeImages } from './localizeImages'
 import { fetchImageDirect, type ImageFetcher } from '../net/imageFetch'
@@ -46,12 +46,12 @@ export class CaptureError extends Error {
   }
 }
 
-async function getActiveTab(): Promise<{ id: number; url: string }> {
+async function getActiveTab(): Promise<{ id: number }> {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
-  if (!tab || tab.id === undefined || !tab.url) {
+  if (tab?.id === undefined) {
     throw new CaptureError('NO_ACTIVE_TAB', '找不到可擷取的分頁')
   }
-  return { id: tab.id, url: tab.url }
+  return { id: tab.id }
 }
 
 /** 取回已選的 vault 資料夾 handle，沒選過就丟 NO_OUTPUT_DIR */
@@ -156,11 +156,16 @@ async function resolveVaultDirWithoutPrompt(): Promise<FileSystemDirectoryHandle
   return dir
 }
 
+/** 文字連續三次檢查都沒有變化，視為顯示完成 */
+const CONTENT_SETTLED_CHECKS = 3
+const CONTENT_CHECK_INTERVAL_MS = 500
+const CONTENT_SETTLE_LIMIT_MS = 8_000
+
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-/** 等背景分頁載入完成（content script 在 document_idle 注入，約在 complete 前後就緒） */
+/** 等背景分頁載入完成。剛開啟時停在空白頁，狀態也是 complete，要等目標頁面本身完成 */
 function waitForTabComplete(tabId: number, timeoutMs = 15000): Promise<void> {
   return new Promise((resolve, reject) => {
     const cleanup = (): void => {
@@ -171,8 +176,10 @@ function waitForTabComplete(tabId: number, timeoutMs = 15000): Promise<void> {
       cleanup()
       reject(new CaptureError('LINK_LOAD_TIMEOUT', '連結載入逾時，無法擷取'))
     }, timeoutMs)
-    const onUpdated = (id: number, info: chrome.tabs.OnUpdatedInfo): void => {
-      if (id === tabId && info.status === 'complete') {
+    const isLoaded = (tab: chrome.tabs.Tab): boolean =>
+      tab.status === 'complete' && /^https?:/.test(tab.url ?? '')
+    const onUpdated = (id: number, _info: chrome.tabs.OnUpdatedInfo, tab: chrome.tabs.Tab): void => {
+      if (id === tabId && isLoaded(tab)) {
         cleanup()
         resolve()
       }
@@ -180,7 +187,7 @@ function waitForTabComplete(tabId: number, timeoutMs = 15000): Promise<void> {
     chrome.tabs.onUpdated.addListener(onUpdated)
     // 監聽器掛上前可能已經 complete，補查一次避免漏接
     void chrome.tabs.get(tabId).then((t) => {
-      if (t.status === 'complete') {
+      if (isLoaded(t)) {
         cleanup()
         resolve()
       }
@@ -188,7 +195,44 @@ function waitForTabComplete(tabId: number, timeoutMs = 15000): Promise<void> {
   })
 }
 
-/** content script 剛注入時可能還沒掛好 listener，重試幾次補過 race */
+/**
+ * 許多網頁載入完成後才以程式顯示正文或轉址，等文字一段時間沒有變化才擷取。
+ * 背景分頁的計時器會被瀏覽器放慢，載入中的說明文字可能停留一秒以上。
+ * 沒有存取權或無法載入的頁面不等，由擷取時說明原因
+ */
+async function waitForContent(tabId: number): Promise<void> {
+  const deadline = Date.now() + CONTENT_SETTLE_LIMIT_MS
+  const remaining = () => Math.max(0, deadline - Date.now())
+  let previous = ''
+  let unchanged = 0
+  while (remaining() > 0) {
+    const text = await Promise.race([
+      readText(tabId),
+      // 轉址後的頁面可能一直載不完，載入程式會跟著等，所以要另外計時
+      delay(remaining()).then(() => undefined),
+    ])
+    if (text === undefined) return
+    unchanged = text && text === previous ? unchanged + 1 : 0
+    if (unchanged === CONTENT_SETTLED_CHECKS) return
+    previous = text
+    await delay(Math.min(CONTENT_CHECK_INTERVAL_MS, remaining()))
+  }
+}
+
+/** 頁面目前的文字，正在轉址時回空字串。沒有存取權或分頁已關閉時回 undefined */
+async function readText(tabId: number): Promise<string | undefined> {
+  try {
+    const [frame] = await chrome.scripting.executeScript({
+      target: { tabId },
+      func: () => document.body?.innerText.trim() ?? '',
+    })
+    return frame?.result ?? ''
+  } catch (err) {
+    return /cannot access|cannot be scripted|error page|no tab|tab was closed/i.test(String(err)) ? undefined : ''
+  }
+}
+
+/** 分頁載入後可能還會轉址，失敗時重試幾次 */
 async function requestExtractionWithRetry(
   tabId: number,
   opts?: { selectionOnly?: boolean },
@@ -212,6 +256,10 @@ async function extractFromLink(linkUrl: string): Promise<ExtractedContent> {
   if (youtubeCollectionKind(linkUrl) === 'playlist') {
     throw new CaptureError('UNSUPPORTED_PAGE', UNSUPPORTED_COLLECTION.playlist)
   }
+  // 沒有存取權的分頁讀不到載入狀態，會等到逾時
+  if (!/^https?:/.test(linkUrl) || !URL.canParse(linkUrl) || !(await chrome.permissions.contains({ origins: [`${new URL(linkUrl).origin}/*`] }))) {
+    throw pageNotAllowed()
+  }
   const tab = await chrome.tabs.create({ url: linkUrl, active: false })
   const tabId = tab.id
   if (tabId === undefined) {
@@ -219,6 +267,7 @@ async function extractFromLink(linkUrl: string): Promise<ExtractedContent> {
   }
   try {
     await waitForTabComplete(tabId)
+    await waitForContent(tabId)
     return await requestExtractionWithRetry(tabId)
   } finally {
     await chrome.tabs.remove(tabId).catch(() => undefined)

@@ -1,6 +1,9 @@
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { Window } from 'happy-dom'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { extractFromPage, packageExtension, removePackage, type Packaged } from '../extract/packagedContentScript'
+import { CONTENT_SCRIPT_FILE } from '../extract/contentScriptFile'
 import { getVaultDirHandle } from '../storage/dirHandle'
 import { BACKGROUND_STATUS_KEY, type BackgroundCaptureStatus } from './backgroundStatus'
 import { CAPTURE_PAGE_COMMAND, MENU_IDS } from './plan'
@@ -12,8 +15,10 @@ import { CAPTURE_PAGE_COMMAND, MENU_IDS } from './plan'
 vi.mock('../storage/dirHandle', () => ({ getVaultDirHandle: vi.fn() }))
 
 let packaged: Packaged
+let manifest: { permissions: string[] }
 beforeAll(async () => {
   packaged = await packageExtension()
+  manifest = JSON.parse(await readFile(join(packaged.dir, 'manifest.json'), 'utf8'))
 }, 60_000)
 afterAll(() => removePackage(packaged))
 
@@ -31,8 +36,13 @@ const articleHtml = `<html><head><title>示範文章</title></head><body><articl
   <iframe src="https://www.youtube.com/embed/videoseries?list=PLdemo"></iframe><p id="text">中段文字</p>${paragraph}</article></body></html>`
 
 let html: string
+/** 'noAccess' 或載入擷取程式時的錯誤訊息 */
+let restricted: string | undefined
+let injections: number
 /** 右鍵擷取連結時，分頁載入後轉到的網址 */
 let redirect: string | undefined
+/** 讀取文字時遇到轉址而中斷的次數，Infinity 表示頁面一直不回應 */
+let interrupted: number
 let files: Map<string, string>
 const FACEBOOK_PAGE = 'https://www.facebook.com/demo.page'
 const facebookHtml = `<html><body><div role="main"><div role="article"><div data-ad-rendering-role="profile_name"><h3><a href="/demo.page">示範作者</a></h3></div>
@@ -72,6 +82,10 @@ function installChrome(activeUrl: string): void {
     return new Response('', { status: 500 })
   })
   const tabs = new Map([[1, activeUrl]])
+  // 沒有 tabs 權限，沒有存取權的分頁只看得到編號
+  const visibleUrl = (id: number) => (restricted === 'noAccess' ? undefined : tabs.get(id))
+  const injected = new Set<number>()
+  let loaded: ((id: number, info: object, tab: object) => void) | undefined
   const event = (key?: 'menu' | 'command') => ({
     addListener: (fn: Listener) => key && (on[key] = fn),
     removeListener: () => {},
@@ -89,18 +103,40 @@ function installChrome(activeUrl: string): void {
         onChanged: event(),
       },
     },
+    // 依打包後的權限提供，少了權限時和真實瀏覽器一樣無法載入
+    scripting: manifest.permissions.includes('scripting') && {
+      executeScript: async ({ target, files, func }: { target: { tabId: number }; files?: string[]; func?: () => string }) => {
+        if (func) {
+          if (interrupted === Infinity) return new Promise(() => {})
+          if (interrupted-- > 0) throw new Error('Frame with ID 0 was removed.')
+          return [{ result: html.replace(/<[^>]+>/g, '').trim() }]
+        }
+        expect(files).toEqual([CONTENT_SCRIPT_FILE])
+        if (restricted) throw new Error(restricted)
+        injected.add(target.tabId)
+        injections += 1
+      },
+    },
+    permissions: { contains: async () => restricted !== 'noAccess' },
     tabs: {
-      query: async () => [{ id: 1, url: activeUrl }],
+      query: async () => [{ id: 1, url: visibleUrl(1) }],
       create: async ({ url }: { url: string }) => {
         openedTabs.push(url)
-        tabs.set(2, redirect ?? url)
+        // 剛開啟時停在空白頁，狀態也是 complete
+        tabs.set(2, 'about:blank')
+        setTimeout(() => {
+          tabs.set(2, redirect ?? url)
+          loaded?.(2, { status: 'complete' }, { status: 'complete', url: visibleUrl(2) })
+        })
         return { id: 2 }
       },
-      get: async () => ({ status: 'complete' }),
+      get: async (id: number) => ({ status: 'complete', url: visibleUrl(id) }),
       remove: async () => {},
-      onUpdated: event(),
-      sendMessage: (id: number, message: never) =>
-        extractFromPage(packaged, {
+      onUpdated: { addListener: (fn: typeof loaded) => (loaded = fn), removeListener: () => (loaded = undefined) },
+      // 頁面上平常沒有擷取程式，注入之後才收得到訊息
+      sendMessage: async (id: number, message: never) => {
+        if (!injected.has(id)) throw new Error('Could not establish connection. Receiving end does not exist.')
+        return extractFromPage(packaged, {
           url: tabs.get(id)!,
           html,
           message,
@@ -114,7 +150,8 @@ function installChrome(activeUrl: string): void {
             // happy-dom 不排版，讓貼文涵蓋整個畫面
             window.Element.prototype.getBoundingClientRect = () => ({ top: 0, bottom: 768, width: 500 }) as never
           },
-        }),
+        })
+      },
     },
   })
 }
@@ -169,7 +206,10 @@ beforeEach(() => {
   vi.resetModules()
   vi.spyOn(console, 'error').mockImplementation(() => {})
   html = youtubeHtml
+  restricted = undefined
+  injections = 0
   redirect = undefined
+  interrupted = 0
   files = new Map()
   fetched = []
   openedTabs = []
@@ -217,6 +257,80 @@ it('文章內嵌播放清單時照常存成筆記，不計入未能保存的圖�
   expect([...files.values()].join()).not.toMatch(/youtube|iframe/)
   expect(session[BACKGROUND_STATUS_KEY]).toMatchObject({ skippedImages: 0 })
   expect(fetched).toEqual([])
+})
+
+const NOT_ALLOWED = '無法擷取這個頁面，瀏覽器設定頁、線上應用程式商店與未允許存取的網站都不支援'
+
+it.each(Object.entries(entries))('從%s擷取沒有存取權的頁面時，說明原因且不載入程式', async (_name, capture) => {
+  restricted = 'noAccess'
+  expect(await capture('https://example.com/post')).toContain(NOT_ALLOWED)
+  expect([injections, files.size, openedTabs]).toEqual([0, 0, []])
+})
+
+it.each([
+  ['The extensions gallery cannot be scripted.', NOT_ALLOWED],
+  ['Cannot access contents of the page.', NOT_ALLOWED],
+  ['Frame with ID 0 is showing error page', '頁面沒有成功載入，請確認網址與網路連線後再擷取'],
+  ['The tab was closed.', '擷取途中頁面已變更，請等頁面載入完成後再擷取'],
+])('無法載入擷取程式時依原因說明：%s', async (error, message) => {
+  restricted = error
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  expect(await entries['快捷鍵']!('https://example.com/post')).toBe(message)
+  expect(files.size).toBe(0)
+})
+
+it.each(['', '載入中請稍候'])('右鍵擷取的連結先顯示「%s」時，等正文出現再擷取', async (loading) => {
+  html = `<html><body>${loading}</body></html>`
+  const readable = articleHtml
+  const result = entries['右鍵擷取連結']!('https://example.com/post')
+  await vi.waitFor(() => expect(openedTabs).toHaveLength(1))
+  setTimeout(() => (html = readable), 1_200)
+  expect(await result).toBeUndefined()
+  expect([...files.values()].join()).toContain('中段文字')
+})
+
+it('等待期間遇到轉址時重新等待，不擷取載入中的畫面', async () => {
+  html = '<html><body>載入中請稍候</body></html>'
+  interrupted = 1
+  const result = entries['右鍵擷取連結']!('https://example.com/post')
+  await vi.waitFor(() => expect(openedTabs).toHaveLength(1))
+  setTimeout(() => (html = articleHtml), 1_200)
+  expect(await result).toBeUndefined()
+  expect([...files.values()].join()).toContain('中段文字')
+})
+
+it('連結頁面一直讀不到文字時，等 8 秒後仍繼續擷取', async () => {
+  html = articleHtml
+  interrupted = Infinity
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+  try {
+    let finished = false
+    const result = entries['右鍵擷取連結']!('https://example.com/post').finally(() => (finished = true))
+    await vi.advanceTimersByTimeAsync(7_900)
+    expect(finished).toBe(false)
+    await vi.advanceTimersByTimeAsync(2_000)
+    vi.useRealTimers()
+    expect(await result).toBeUndefined()
+    expect([...files.values()].join()).toContain('中段文字')
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('右鍵擷取信箱這類不是網頁的連結時，立即說明不支援', async () => {
+  expect(await entries['右鍵擷取連結']!('mailto:demo@example.com')).toBe(NOT_ALLOWED)
+  session = {}
+  expect(await entries['右鍵擷取連結']!('https://')).toBe(NOT_ALLOWED)
+  expect(openedTabs).toEqual([])
+})
+
+it('同一個分頁再次擷取時不重複載入擷取程式', async () => {
+  await entries['快捷鍵']!(VIDEO_IN_LIST)
+  session = {}
+  on.command(CAPTURE_PAGE_COMMAND as never, { id: 1 } as never)
+  expect(await backgroundResult()).toMatchObject({ state: 'done' })
+  expect(files.size).toBe(1)
+  expect(injections).toBe(1)
 })
 
 it('右鍵擷取播放清單連結時不另開分頁', async () => {
