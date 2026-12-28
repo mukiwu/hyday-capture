@@ -82,6 +82,12 @@ function elementOf(node: Node): Element {
   return (node.nodeType === 1 ? node : node.parentElement) as Element
 }
 
+/** 程式語言可能標在外層或內層 */
+function languageClass(pre: Element): string {
+  const classes = [pre.querySelector('code')?.className ?? '', pre.className]
+  return classes.find((name) => /\blang(uage)?-/.test(name)) ?? ''
+}
+
 /** 選取範圍完全在清單、表格、程式碼或強調的文字裡面時，補回複製時不會帶到的外層 */
 function wrapped(content: DocumentFragment, range: Range, view: Window): Node {
   const start = elementOf(range.commonAncestorContainer)
@@ -89,7 +95,7 @@ function wrapped(content: DocumentFragment, range: Range, view: Window): Node {
   const pre = start.closest('pre')
   if (pre) {
     const code = doc.createElement('code')
-    code.className = pre.querySelector('code')?.className || pre.className
+    code.className = languageClass(pre)
     code.append(content)
     const block = doc.createElement('pre')
     block.append(code)
@@ -171,7 +177,7 @@ function tidy(doc: Document, pageUrl: string, preserveNewlines: boolean): void {
   }
   for (const pre of doc.querySelectorAll('pre')) {
     const code = doc.createElement('code')
-    code.className = pre.querySelector('code')?.className || pre.className
+    code.className = languageClass(pre)
     code.textContent = codeText(pre).replace(/\n$/, '')
     pre.replaceChildren(code)
   }
