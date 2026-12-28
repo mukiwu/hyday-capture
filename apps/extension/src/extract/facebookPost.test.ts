@@ -434,10 +434,26 @@ describe('extractFacebookPost', () => {
     expect(await readSelectedPost(...select(messages()[0]!), PAGE)).not.toHaveProperty('author')
   })
 
-  it('時間連結之前標註的朋友與地點不影響貼文', async () => {
-    const html = post({ message: '貼文' }).replace('</h3></div>', '</h3></div>和 <a href="/friend">朋友</a> 在 <a href="/pages/place/1">示範地點</a>')
+  it('分享者與原作者的個人頁網址只有編號不同時，仍視為分享', async () => {
+    const html = post({ message: '<div dir="auto">原作者寫的內容</div>' })
+      .replace('href="/demo.page"', 'href="/profile.php?id=1"')
+      .replace('<div data-ad-rendering-role="story_message">', '<a href="/profile.php?id=2"></a><a href="/profile.php?id=2">原作者</a><a href="#">2 天</a>$&')
+    render(`<div role="main">${html}</div>`)
+    expect(await extractFacebookPost(document, PAGE)).toBeUndefined()
+    expect(await readSelectedPost(...select(messages()[0]!), PAGE)).not.toHaveProperty('author')
+  })
+
+  it.each([
+    ['時間之前標註朋友與地點', '和 <a href="/friend">朋友</a> 在 <a href="/pages/place/1">示範地點</a>', ''],
+    ['時間之後有地點', '', '<a href="/pages/place/1">示範地點</a>'],
+    ['追蹤連結之後標註朋友', '<a href="#">追蹤</a> 和 <a href="/friend">朋友</a>', ''],
+  ])('標頭的標註不影響貼文：%s', async (_, before, after) => {
+    const html = post({ message: '<div dir="auto">貼文</div>' })
+      .replace('</h3></div>', `</h3></div>${before}`)
+      .replace('3 小時</a>', `3 小時</a>${after}`)
     render(`<div role="main">${html}</div>`)
     expect(await extractFacebookPost(document, PAGE)).toMatchObject({ url: POST, author: '示範作者' })
+    expect(await readSelectedPost(...select(messages()[0]!), PAGE)).toMatchObject({ url: POST, author: '示範作者' })
   })
 
   it('其他網站的照片網址不當成來源', async () => {
