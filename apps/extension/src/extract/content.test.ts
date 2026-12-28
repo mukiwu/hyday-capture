@@ -600,7 +600,7 @@ describe('打包後的 content script', () => {
         range.setEnd(window.document.getElementById('p')!.lastChild!, 4)
         window.getSelection()!.addRange(range)
       }
-      expect(await select(`<p id="p">前面 ${katex(source)} 是方程式</p>`, from)).toMatch(/^\$E\\lt img\$ 是方程$/)
+      expect(await select(`<p id="p">前面 ${katex(source)} 是方程式</p>`, from)).toMatch(/^\$E< img\$ 是方程$/)
       expect(await select(`<p id="p">前面 ${katex('')} 是方程式</p>`, from)).toMatch(/mc 是方程$/)
     })
 
