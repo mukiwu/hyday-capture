@@ -6,7 +6,7 @@
  * 所以管線裡沒有 loadTemplates／scanTagVocabulary／requestSelectors，那些模組留在
  * repo 等 app 端接手時搬運。
  */
-import { buildRawClipping, type ExtractedContent } from '@hyday-capture/organize-engine'
+import { buildRawClipping, youtubeCollectionKind, type ExtractedContent } from '@hyday-capture/organize-engine'
 import { getVaultDirHandle } from '../storage/dirHandle'
 import {
   ensureReadWritePermission,
@@ -14,6 +14,7 @@ import {
   type WriteResult,
 } from '../fs/writeNote'
 import { requestExtraction } from '../extract/requestExtraction'
+import { UNSUPPORTED_COLLECTION } from '../extract/youtubeCollection'
 import { localizeImages } from './localizeImages'
 import { fetchImageDirect, type ImageFetcher } from '../net/imageFetch'
 
@@ -32,6 +33,8 @@ export type CaptureErrorCode =
   | 'PERMISSION_PROMPT_REQUIRED'
   // 右鍵擷取連結時，另開的背景分頁載入逾時
   | 'LINK_LOAD_TIMEOUT'
+  // 整份播放清單或頻道直播，不開分頁就能判斷
+  | 'UNSUPPORTED_PAGE'
 
 export class CaptureError extends Error {
   constructor(
@@ -204,6 +207,10 @@ async function requestExtractionWithRetry(
 
 /** 右鍵點連結：另開一個背景分頁載入該連結，擷取它的正文後把分頁關掉 */
 async function extractFromLink(linkUrl: string): Promise<ExtractedContent> {
+  // 頻道直播的連結可能會轉到單支影片，等分頁載入後由頁面端判斷；播放清單不會，不必開分頁
+  if (youtubeCollectionKind(linkUrl) === 'playlist') {
+    throw new CaptureError('UNSUPPORTED_PAGE', UNSUPPORTED_COLLECTION.playlist)
+  }
   const tab = await chrome.tabs.create({ url: linkUrl, active: false })
   const tabId = tab.id
   if (tabId === undefined) {

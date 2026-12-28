@@ -3,7 +3,7 @@
  * Defuddle 需要 live DOM，所以只能在頁面 context 執行，這是瀏覽器專屬的薄 adapter。
  * Defuddle 以動態 import 延後載入，平常不擷取時不拖慢頁面。
  */
-import { parseYouTubeUrl, type ExtractedContent } from '@hyday-capture/organize-engine'
+import { parseYouTubeUrl, youtubeCollectionKind, type ExtractedContent } from '@hyday-capture/organize-engine'
 import { hardenParagraphs } from './hardenParagraphs'
 import { markPostBoundary } from './postBoundary'
 import { parseWithBoundaryFallback } from './boundaryFallback'
@@ -18,6 +18,7 @@ import {
 } from './notionPage'
 import { loadMarkdownConverter } from './markdownConverter'
 import { parseWithDefuddle } from './defuddle'
+import { UNSUPPORTED_COLLECTION } from './youtubeCollection'
 import {
   extractFacebookVideo,
   facebookVideoMarkdown,
@@ -190,6 +191,9 @@ async function youtubeTranscriptMarkdown(): Promise<string | undefined> {
 }
 
 async function parsePage(): Promise<ParsedPage> {
+  const collection = youtubeCollectionKind(location.href)
+  if (collection) throw new Error(UNSUPPORTED_COLLECTION[collection])
+
   const youtube = parseYouTubeUrl(location.href)
   if (youtube) {
     // YouTube 頁面不是文章；正文交給 Hyday 的裸 URL → embed seam，描述與字幕
