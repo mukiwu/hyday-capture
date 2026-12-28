@@ -6,6 +6,7 @@
  */
 import type { ExtractedContent } from '@hyday-capture/organize-engine'
 import { normalizeExtractedMarkdown } from './contentExtraction'
+import { isEditable } from './editable'
 import { hardenParagraphs } from './hardenParagraphs'
 import { loadMarkdownConverter } from './markdownConverter'
 import type { Page, Source } from './source'
@@ -24,7 +25,11 @@ const KEPT_ATTRIBUTES = new Set([
 /** 只選到內部時，要連外層一起帶上，才看得出是清單、表格或強調的文字 */
 const WRAPPERS = 'ul, ol, table, thead, tbody, tr, a, strong, b, em, i, code, del, s'
 /** 沒有對應的 Markdown，或是使用者看不到的內容 */
-const DROPPED = 'script, style, noscript, template, svg, select, object, embed, base, link, meta, .katex-html, .cm-gutters'
+const DROPPED =
+  'script, style, noscript, template, svg, select, textarea, object, embed, base, link, meta, ' +
+  'xmp, noembed, noframes, plaintext, .cm-gutters'
+/** 數學式：看得見的排版與給輔助工具讀的原始寫法放在一起，兩者要一起選到 */
+const FORMULA = '.katex, mjx-container'
 /** 程式碼區塊，包含網頁上的 CodeMirror 編輯器 */
 const CODE_BLOCK = 'pre, .cm-content'
 /** 轉換器會轉成網址或嵌入語法的影片與貼文，其他 iframe 改成連結 */
@@ -34,9 +39,13 @@ const LINE_DISPLAY = /^(block|flex|grid|table-row|list-item)$/
 const LEAD = 'HYDAYSELECTIONSTART'
 
 function markFor(el: Element, range: Range, view: Window): string | undefined {
-  const { display, visibility, userSelect, whiteSpace } = view.getComputedStyle(el)
+  // 數學式的原始寫法一定不顯示、也不能選取，但要靠它轉成公式
+  if (el.closest('math')) return undefined
+  // 編輯器會把屬性變動當成使用者輸入
+  if (isEditable(el)) return undefined
+  const { display, visibility, userSelect, whiteSpace, contentVisibility } = view.getComputedStyle(el)
   // 收合的區塊內 display 仍是 block，要靠 checkVisibility；display: contents 沒有自己的方框，不算看不見
-  if (display === 'none' || (display !== 'contents' && el.checkVisibility?.() === false)) return 'skip'
+  if (display === 'none' || contentVisibility === 'hidden' || (display !== 'contents' && el.checkVisibility?.() === false)) return 'skip'
   // 內層可以重新設為看得見或可選取，所以只略過自己的文字
   if (visibility === 'hidden' || visibility === 'collapse' || userSelect === 'none') return 'mute'
   if (el.tagName === 'IFRAME') return el.getBoundingClientRect().width <= 1 ? 'skip' : undefined
@@ -59,7 +68,7 @@ function imageMark(img: HTMLImageElement): string {
 /** 從編號清單中間開始選取時，第一個選到的項目的編號 */
 function firstNumber(list: HTMLOListElement, range: Range): number {
   const items = Array.from(list.children).filter((el) => el.tagName === 'LI')
-  return (Number(list.getAttribute('start')) || 1) + Math.max(0, items.findIndex((li) => range.intersectsNode(li)))
+  return Number(list.getAttribute('start') ?? 1) + Math.max(0, items.findIndex((li) => range.intersectsNode(li)))
 }
 
 function cloneMarked(range: Range, view: Window): DocumentFragment {
@@ -121,17 +130,39 @@ function webUrl(href: string | null, base: string, protocols = /^https?:$/): str
   return protocols.test(url.protocol) ? url.href : undefined
 }
 
+function percentEncode(char: string): string {
+  return `%${char.charCodeAt(0).toString(16).toUpperCase()}`
+}
+
 function tidyImage(img: HTMLImageElement, pageUrl: string): void {
   const alt = img.alt.replace(/[[\]<>\s]+/g, ' ').trim()
   const mark = img.getAttribute(MARK) ?? `src:${img.getAttribute('src') ?? ''}`
   if (mark === 'icon') return img.replaceWith(img.alt)
   const src = mark.startsWith('src:') ? mark.slice(4) : ''
-  const url = src.startsWith('data:image/') ? src : webUrl(src, pageUrl)
+  // 轉換器不編碼圖片網址，括號會提早結束圖片語法
+  const url = /^data:image\/[\w.+-]+;base64,[\w+/=]+$/.test(src) ? src : webUrl(src, pageUrl)?.replace(/[()[\]]/g, percentEncode)
   if (!url) return img.remove()
   img.setAttribute('src', url)
   img.setAttribute('alt', alt)
   const picture = img.closest('picture')
   picture?.replaceWith(img)
+}
+
+function isCodeLine(el: Element): boolean {
+  return el.getAttribute?.(MARK) === 'line' || Boolean(el.matches?.('.cm-line'))
+}
+
+/** 以表格排版行號的程式碼，例如 GitHub Gist 與 Hexo 部落格。不是的話回 undefined */
+function codeTableText(table: Element): string | undefined {
+  const rows = Array.from(table.querySelectorAll('tr'), (row) => Array.from(row.children))
+  const isCode = (cell: Element | undefined) =>
+    cell?.getAttribute(MARK) === 'pre' || (cell?.children.length === 1 && cell.firstElementChild?.tagName === 'PRE')
+  const numbered = rows.some((cells) => cells.length > 1)
+  const onlyCode = rows.every(
+    (cells) => isCode(cells.at(-1)) && cells.slice(0, -1).every((cell) => /^[\d\s]*$/.test(cell.textContent ?? '')),
+  )
+  if (!numbered || !onlyCode) return undefined
+  return rows.map((cells) => codeText(cells.at(-1)!).replace(/\n$/, '')).join('\n')
 }
 
 /** 程式碼區塊裡每行可能是一個區塊元素，沒有換行字元 */
@@ -140,7 +171,7 @@ function codeText(node: Node, before = ''): string {
   for (const child of node.childNodes) {
     if (child.nodeType === 3) text += child.textContent ?? ''
     else if (child.nodeName === 'BR') text += '\n'
-    else if ((child as Element).getAttribute?.(MARK) !== 'line') text = codeText(child, text)
+    else if (!isCodeLine(child as Element)) text = codeText(child, text)
     else {
       if (text && !text.endsWith('\n')) text += '\n'
       const line = codeText(child, text)
@@ -167,15 +198,30 @@ function tidy(doc: Document, pageUrl: string, preserveNewlines: boolean): void {
     else if (url) a.setAttribute('href', url)
     else a.replaceWith(...a.childNodes)
   }
-  for (const media of doc.querySelectorAll('iframe, video, audio, source')) {
+  for (const formula of doc.querySelectorAll('.katex-html')) {
+    if (formula.parentElement?.querySelector('.katex-mathml')) formula.remove()
+  }
+  // 公式會原樣寫進筆記，不讓裡面的文字變成標籤
+  for (const tex of doc.querySelectorAll('annotation')) {
+    tex.textContent = (tex.textContent ?? '').replace(/<(?=[a-z/!])/gi, '\\lt ')
+  }
+  for (const media of doc.querySelectorAll('source, iframe, video, audio')) {
     const url = webUrl(media.getAttribute('src') ?? media.getAttribute('data-src'), pageUrl)
     if (url) media.setAttribute('src', url)
     else media.removeAttribute('src')
+    if (/^(VIDEO|AUDIO|SOURCE)$/.test(media.tagName) && !url && !media.querySelector('source')) media.remove()
     if (media.tagName !== 'IFRAME' || (url && EMBED_HOST.test(new URL(url).hostname))) continue
     const link = doc.createElement('a')
     if (url) link.href = url
     link.textContent = url ?? ''
     media.replaceWith(...(url ? [link] : []))
+  }
+  for (const table of doc.querySelectorAll('table')) {
+    const text = codeTableText(table)
+    if (text === undefined) continue
+    const pre = doc.createElement('pre')
+    pre.textContent = text
+    table.replaceWith(pre)
   }
   for (const block of doc.querySelectorAll(CODE_BLOCK)) {
     const code = doc.createElement('code')
@@ -193,10 +239,8 @@ function tidy(doc: Document, pageUrl: string, preserveNewlines: boolean): void {
     }
   }
   // 有合併儲存格的表格會留成 HTML，轉換器還會把文字裡的標籤還原成真的標籤
-  for (const table of doc.querySelectorAll('table:has([colspan], [rowspan])')) {
-    for (const text of textNodes(table)) {
-      text.data = text.data.replace(/&(?=(amp|lt|gt);)/g, '&#38;').replaceAll('<', '&#60;')
-    }
+  for (const table of doc.querySelectorAll('table:has([colspan], [rowspan]):not(:has(table))')) {
+    for (const text of textNodes(table)) text.data = text.data.replaceAll('&', '&#38;').replaceAll('<', '&#60;')
   }
   for (const list of doc.querySelectorAll(`[${MARK}^="start:"]`)) {
     list.setAttribute('start', list.getAttribute(MARK)!.slice('start:'.length))
@@ -216,6 +260,10 @@ function textNodes(root: Element): Text[] {
   return texts
 }
 
+function nodeLength(node: Node): number {
+  return node.nodeType === 3 ? (node as Text).length : node.childNodes.length
+}
+
 /** 抽取標題與作者時會暫時改動頁面文字，選取範圍會跟著跑掉。記下起訖位置，回傳還原函式 */
 export function rememberSelection(selection: Selection | null): () => void {
   if (!selection || selection.isCollapsed) return () => {}
@@ -223,8 +271,19 @@ export function rememberSelection(selection: Selection | null): () => void {
   return () => {
     // 抽取期間頁面可能自己重畫，原本的位置就不在了
     if (!anchorNode?.isConnected || !focusNode?.isConnected) return
+    if (anchorOffset > nodeLength(anchorNode) || focusOffset > nodeLength(focusNode)) return
     selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset)
   }
+}
+
+/** 從數學式中間開始或結束選取時，擴大到整條公式；不影響使用者的選取範圍 */
+function wholeFormulas(selected: Range): Range {
+  const range = selected.cloneRange()
+  const first = elementOf(range.startContainer).closest(FORMULA)
+  const last = elementOf(range.endContainer).closest(FORMULA)
+  if (first) range.setStartBefore(first)
+  if (last) range.setEndAfter(last)
+  return range
 }
 
 /** 沒有選取任何內容時回 undefined */
@@ -236,7 +295,7 @@ export async function selectionMarkdown(
   const selection = view?.getSelection()
   if (!view || !selection) return undefined
   const text = selection.toString().trim()
-  const range = selection.rangeCount > 0 && !selection.isCollapsed ? selection.getRangeAt(0) : undefined
+  const range = selection.rangeCount > 0 && !selection.isCollapsed ? wholeFormulas(selection.getRangeAt(0)) : undefined
   // 輸入框裡的選取沒有對應的頁面範圍，只有文字
   if (!range) return text || undefined
 

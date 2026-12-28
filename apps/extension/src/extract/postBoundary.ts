@@ -13,6 +13,7 @@
  * 就算標錯了容器，boundaryFallback 會在抽出空內容時退回原生抽取。
  * 兩層合起來才守得住「最壞情況是沒變好，不會變差」。
  */
+import { isEditable } from './editable'
 
 /** 貼文容器的語意標記，HTML5 的 article 與 ARIA 的 role=article */
 const POST_CONTAINER = 'article, [role="article"]'
@@ -112,7 +113,7 @@ export function markPostBoundary(doc: Document = document, pageUrl = location.hr
     const candidates = new Set<Element>()
     for (const anchor of anchors) {
       const container = containerFor(anchor, bodyTextLength)
-      if (container) candidates.add(container)
+      if (container && !isEditable(container)) candidates.add(container)
     }
     if (candidates.size === 0) return noop
 

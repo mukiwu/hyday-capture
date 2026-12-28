@@ -3,6 +3,7 @@
  *
  * 節目說明常常只有幾句，直接抽取整頁會混入讀者留言，所以只取說明，再補上音訊頁面連結
  */
+import { PARAGRAPH_BREAK_TOKEN } from '@hyday-capture/organize-engine'
 import { articleSource } from './articlePage'
 import { parseWithDefuddle } from './defuddle'
 import { hardenParagraphs } from './hardenParagraphs'
@@ -50,11 +51,16 @@ async function showNotes({ document, url }: Page): Promise<{ markdown: string; t
   }
   isolated.body.append(article)
   const { content } = await parseWithDefuddle(isolated, { url, contentSelector: 'article' })
-  return { markdown: content?.trim() ?? '', text: oneLine(article.textContent) }
+  return { markdown: content?.trim() ?? '', text: article.textContent ?? '' }
 }
 
 function oneLine(text: string | null | undefined): string {
   return (text ?? '').replace(/\s+/g, ' ').trim()
+}
+
+/** 只比對文字，不受分段標記與空白影響 */
+function compact(text: string): string {
+  return text.replaceAll(PARAGRAPH_BREAK_TOKEN, '').replace(/\s+/g, '')
 }
 
 async function heading(text: string, { document, url }: Page): Promise<string> {
@@ -70,7 +76,7 @@ export const substackPodcastSource: Source = {
     const notes = await showNotes(page)
     // 頁面說明就是副標題；作者沒有寫副標題時是節目說明的開頭，不重複存
     const subtitle = oneLine(metadata.description)
-    const repeated = notes.text.startsWith(subtitle.replace(/(…|\.\.\.)$/, ''))
+    const repeated = compact(notes.text).startsWith(compact(subtitle.replace(/(…|\.\.\.)$/, '')))
     const blocks = [
       subtitle && !repeated ? await heading(subtitle, page) : '',
       notes.markdown,
