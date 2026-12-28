@@ -872,6 +872,33 @@ describe('打包後的 content script', () => {
       expect(await select('<p id="pick">用 <code class="math">&lt;img src=x&gt;</code></p>', all)).toBe('用 `<img src=x>`')
     })
 
+    it.each([
+      ['<b>', '</b>'],
+      ['<span>&nbsp;', '</span>'],
+      ['<my-code> ', '</my-code>'],
+      ['<b><div><i>', '</i></div></b>'],
+      ['<a href="/a">', '</a>'],
+      ['<details open><summary>檔案</summary>', '</details>'],
+    ])('程式碼區塊外層是 %s 時，空行之後仍在區塊內', async (open, close) => {
+      const code = ' a\n\n&lt;img src=x onerror=run()&gt;'
+      const markdown = await select(`<div id="pick"><p>前</p>${open}<pre>${code}</pre>${close}<p>後</p></div>`, all)
+      expect(markdown).toMatch(/(^|\n)```\na\n\n<img src=x onerror=run\(\)>\n```\n+後$/)
+    })
+
+    it('公式裡的 iframe 同樣只留連結', async () => {
+      const html = '<p>前</p><math><mtext><pre>a</pre></mtext><iframe src="https://evil.example/"></iframe></math>'
+      expect(await select(`<div id="pick">${html}</div>`, all)).not.toContain('<iframe')
+    })
+
+    it('只選到圖表裡的文字時存成文字', async () => {
+      const html = '<svg><text>&lt;img src=x onerror=run()&gt;</text></svg>'
+      expect(await select(`<div id="pick">${html}</div>`, all)).toBe('\\<img src=x onerror=run()>')
+    })
+
+    it('標題裡的換行存成空格', async () => {
+      expect(await select('<div id="pick"><p>前</p><h2>First<br>Second</h2><p>後</p></div>', all)).toBe('前\n\n## First Second\n\n後')
+    })
+
     it('合併儲存格表格裡的程式碼有空行時，仍留在表格內', async () => {
       const markdown = await select(
         '<div id="pick"><table><tbody><tr><td colspan="2"><pre>a\n\n[x](javascript:run())</pre><code>b\n\nc</code></td></tr><tr><td>甲</td><td>乙</td></tr></tbody></table></div>',

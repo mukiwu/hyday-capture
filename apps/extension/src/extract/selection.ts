@@ -27,10 +27,14 @@ const CHECKED_URLS = 'a[href], img[src], source[src], iframe[src], video[src], a
 const WRAPPERS = 'ul, ol, table, thead, tbody, tr, a, strong, b, em, i, code, del, s'
 /** 沒有對應的 Markdown，或是使用者看不到的內容 */
 const DROPPED =
-  'script, style, noscript, template, svg, select, textarea, object, embed, base, link, meta, ' +
+  'script, style, title, noscript, template, svg, select, textarea, object, embed, base, link, meta, ' +
   'xmp, noembed, noframes, plaintext, mglyph, malignmark, .cm-gutters'
 /** 數學式：看得見的排版與給輔助工具讀的原始寫法放在一起，兩者要一起選到 */
 const FORMULA = '.katex, mjx-container'
+/** 轉換器當成區塊的元素，其他元素都當成行內 */
+const CONVERTER_BLOCKS =
+  'address, article, aside, blockquote, center, dd, div, dl, dt, fieldset, figcaption, figure, footer, form, ' +
+  'h1, h2, h3, h4, h5, h6, header, li, main, nav, ol, p, section, table, tbody, td, tfoot, th, thead, tr, ul'
 /** 程式碼區塊，包含網頁上的 CodeMirror 編輯器 */
 const CODE_BLOCK = 'pre, .cm-content'
 /** 轉換器會轉成網址或嵌入語法的影片與貼文，其他 iframe 改成連結 */
@@ -200,6 +204,15 @@ function codeText(node: Node, before = ''): string {
   return text
 }
 
+/** 轉換器會修剪行內元素的頭尾，程式碼區塊在裡面時，開頭的記號會接在文字後面，區塊就會提早結束 */
+function unwrapInline(pre: Element): void {
+  for (let el = pre.parentElement; el && el.tagName !== 'BODY'; ) {
+    const parent = el.parentElement
+    if (!el.matches(CONVERTER_BLOCKS)) el.replaceWith(...el.childNodes)
+    el = parent
+  }
+}
+
 function tidy(doc: Document, pageUrl: string, preserveNewlines: boolean): void {
   for (const el of doc.querySelectorAll(`[${MARK}="skip"], ${DROPPED}`)) el.remove()
   for (const details of doc.querySelectorAll('details:not([open])')) {
@@ -219,6 +232,8 @@ function tidy(doc: Document, pageUrl: string, preserveNewlines: boolean): void {
     else if (url) a.setAttribute('href', url)
     else a.replaceWith(...a.childNodes)
   }
+  // 標題只能有一行
+  for (const br of doc.querySelectorAll(':is(h1, h2, h3, h4, h5, h6) br')) if (!br.closest('pre')) br.replaceWith(' ')
   for (const formula of doc.querySelectorAll('.katex-html')) {
     if (formula.parentElement?.querySelector('.katex-mathml')) formula.remove()
   }
@@ -234,8 +249,9 @@ function tidy(doc: Document, pageUrl: string, preserveNewlines: boolean): void {
     const url = webUrl(media.getAttribute('src') ?? media.getAttribute('data-src'), pageUrl)
     if (url) media.setAttribute('src', url)
     else media.removeAttribute('src')
-    if (/^(VIDEO|AUDIO|SOURCE)$/.test(media.tagName) && !url && !media.querySelector('source')) media.remove()
-    if (media.tagName !== 'IFRAME' || (url && EMBED_HOST.test(new URL(url).hostname))) continue
+    // 公式裡的元素 tagName 是小寫
+    if (/^(video|audio|source)$/.test(media.localName) && !url && !media.querySelector('source')) media.remove()
+    if (media.localName !== 'iframe' || (url && EMBED_HOST.test(new URL(url).hostname))) continue
     const link = doc.createElement('a')
     if (url) link.href = url
     link.textContent = url ?? ''
@@ -255,6 +271,7 @@ function tidy(doc: Document, pageUrl: string, preserveNewlines: boolean): void {
     const pre = doc.createElement('pre')
     pre.append(code)
     block.replaceWith(pre)
+    unwrapInline(pre)
   }
   const blocks = preserveNewlines ? [doc.body] : doc.querySelectorAll(`[${MARK}="pre"]`)
   for (const text of Array.from(blocks).flatMap((block) => textNodes(block))) {
@@ -342,7 +359,12 @@ export async function selectionMarkdown(
   lead.textContent = LEAD
   detached.body.prepend(lead)
   const markdown = (await markdownFrom(detached, url)).replace(new RegExp(`^${LEAD}\\n*`), '')
-  return markdown ? normalizeExtractedMarkdown(markdown) : text || undefined
+  if (markdown) return normalizeExtractedMarkdown(markdown)
+  // 只選到圖表裡的文字時沒有可轉換的內容。文字同樣經過轉換器，不讓它變成標籤
+  detached.body.replaceChildren(
+    ...text.split(/\n+/).map((line) => Object.assign(detached.createElement('p'), { textContent: line })),
+  )
+  return (await markdownFrom(detached, url)) || undefined
 }
 
 /** 以頁面抽到的 metadata 包住使用者選取的正文，避免選取入口遺失作者等欄位。 */
