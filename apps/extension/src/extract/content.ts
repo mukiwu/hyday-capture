@@ -1,12 +1,16 @@
 /**
- * Content script：跑在頁面裡，收到擷取請求才抽出正文與 metadata，是瀏覽器專屬的薄 adapter。
- * 各網站怎麼抽取由 sources 決定。
+ * Content script：在頁面裡執行，只負責收發訊息。擷取由 @hyday-capture/page-extract 處理
  */
 import type { ExtractedContent } from '@hyday-capture/organize-engine'
-import { normalizeExtractedMarkdown } from './contentExtraction'
-import { buildSelectionExtractedContent, rememberSelection, selectionMarkdown } from './selection'
-import type { Page } from './source'
-import { sourceFor } from './sources'
+import {
+  extractPage,
+  facebookSources,
+  notionSource,
+  substackPodcastSource,
+  youtubeSource,
+  type Page,
+} from '@hyday-capture/page-extract'
+import { extractSelection } from '@hyday-capture/page-extract/selection'
 
 export type ExtractMessage =
   | { type: 'HYDAY_EXTRACT' }
@@ -15,38 +19,12 @@ export type ExtractResponse =
   | { ok: true; data: ExtractedContent }
   | { ok: false; error: string }
 
-async function extract(page: Page): Promise<ExtractedContent> {
-  const { contentMarkdown, metadata } = await sourceFor(page).extract(page)
-  return { ...metadata, contentMarkdown: normalizeExtractedMarkdown(contentMarkdown) }
-}
-
-/** 只擷取使用者在頁面上選取的內容，標題、作者與來源由來源模組提供 */
-async function extractSelection(page: Page): Promise<ExtractedContent> {
-  // 先讀完選取範圍，抽取 metadata 時頁面可能會變動
-  const selection = window.getSelection()
-  const selected = {
-    range: selection?.rangeCount ? selection.getRangeAt(0).cloneRange() : undefined,
-    text: selection?.toString() ?? '',
-  }
-  const source = sourceFor(page)
-  const markdown = await selectionMarkdown(page, source.tidySelection)
-  if (!markdown) {
-    throw new Error('沒有選取任何內容，請先選取一段文字再擷取')
-  }
-  const restoreSelection = rememberSelection(selection)
-  try {
-    const metadata = source.selectionMetadata
-      ? await source.selectionMetadata(page, selected)
-      : (await source.extract(page)).metadata
-    return buildSelectionExtractedContent(markdown, metadata)
-  } finally {
-    restoreSelection()
-  }
-}
+/** 全部啟用，新增網站時加在這裡 */
+const SOURCES = [youtubeSource, ...facebookSources, notionSource, substackPodcastSource]
 
 const handlers: Record<ExtractMessage['type'], (page: Page) => Promise<ExtractedContent>> = {
-  HYDAY_EXTRACT: extract,
-  HYDAY_EXTRACT_SELECTION: extractSelection,
+  HYDAY_EXTRACT: (page) => extractPage(page, SOURCES),
+  HYDAY_EXTRACT_SELECTION: (page) => extractSelection(page, SOURCES),
 }
 
 // 頁面載入中連按時會載入兩次，只註冊一次

@@ -1,4 +1,4 @@
-// @vitest-environment happy-dom
+// @vitest-environment jsdom
 // @vitest-environment-options {"url": "https://www.facebook.com/demo.page"}
 import { beforeEach, describe, expect, it } from 'vitest'
 import { extractFacebookPost, isFacebookPostPage, readSelectedPost } from './facebookPost'
@@ -23,7 +23,7 @@ function post({ author = '示範作者', link = POST, message = '', images = '',
     <div role="button">讚</div><div role="button">分享</div></div>`
 }
 const setUrl = (url: string) =>
-  (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM.setURL(url)
+  (globalThis as unknown as { jsdom: { reconfigure(settings: { url: string }): void } }).jsdom.reconfigure({ url })
 /** 分享貼文：外層是分享者，後面接原貼文的作者、時間與內文 */
 const share = ({ link = POST, note = '', target = `${PAGE}/posts/pfbidOriginal`, images = '' }) => post({
   author: '分享者',
@@ -38,7 +38,7 @@ const comment = (text: string) =>
 
 function render(html: string): void {
   document.body.innerHTML = html
-  // happy-dom 不載入圖片也不排版，由屬性提供尺寸與位置
+  // jsdom 不載入圖片也不排版，由屬性提供尺寸與位置
   for (const img of document.querySelectorAll('img')) {
     const width = Number(img.getAttribute('data-width') ?? 0)
     Object.defineProperty(img, 'naturalWidth', { value: width })
@@ -49,8 +49,9 @@ function render(html: string): void {
   for (const el of document.querySelectorAll<HTMLElement>('[role="article"]')) {
     el.getBoundingClientRect = () => ({ top: 0, bottom: window.innerHeight }) as DOMRect
   }
-  for (const el of document.querySelectorAll<HTMLElement>('[hidden], [hidden] *')) {
-    el.getClientRects = () => [] as unknown as DOMRectList
+  for (const el of document.querySelectorAll<HTMLElement>('*')) {
+    const rects = el.closest('[hidden]') ? [] : [{}]
+    el.getClientRects = () => rects as unknown as DOMRectList
   }
 }
 

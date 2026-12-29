@@ -19,9 +19,10 @@ Hyday Capture 是專為 [Hyday](https://hyday.tw) 打造的網頁擷取工具。
 
 ## 開發
 
-這是一個 pnpm workspace，分成兩塊：
+這是一個 pnpm workspace，分成三塊：
 
 - `apps/extension`：Chrome 擴充功能本體（Manifest V3，Vite 加 CRXJS 建置）
+- `packages/page-extract`：從網頁抽出正文與作者等資料，不使用 Chrome API，可供 Hyday 桌面版共用
 - `packages/organize-engine`：平台無關的整理引擎，正文轉原料檔的純邏輯都在這裡
 
 常用指令：

@@ -12,7 +12,7 @@ import {
   type WriteResult,
 } from '../fs/writeNote'
 import { pageNotAllowed, requestExtraction } from '../extract/requestExtraction'
-import { UNSUPPORTED_COLLECTION } from '../extract/youtubeCollection'
+import { UNSUPPORTED_COLLECTION } from '@hyday-capture/page-extract'
 import { localizeImages } from './localizeImages'
 import { fetchImageDirect, type ImageFetcher } from '../net/imageFetch'
 

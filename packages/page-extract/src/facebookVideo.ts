@@ -13,8 +13,7 @@
 
 import { isEditable } from './editable'
 import { tidyControls } from './facebookLinks'
-import type { ExtractedPageMetadata } from './selection'
-import { clean, type Page, type Selected, type Source } from './source'
+import { clean, type ExtractedPageMetadata, type Page, type Selected, type Source } from './source'
 
 const FACEBOOK_HOST = /(^|\.)facebook\.com$/i
 const TITLE_MAX = 60

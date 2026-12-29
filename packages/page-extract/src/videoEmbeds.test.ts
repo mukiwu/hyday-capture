@@ -1,5 +1,4 @@
-// @vitest-environment happy-dom
-// @vitest-environment-options {"settings": {"disableIframePageLoading": true}}
+// @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
 import { normalizeExtractedMarkdown } from './contentExtraction'
 import { splitLineBreaks } from './htmlBlocks'
