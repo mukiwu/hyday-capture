@@ -9,9 +9,7 @@ import { normalizeExtractedMarkdown } from './contentExtraction'
 import { preservesNewlines } from './hardenParagraphs'
 import { splitLineBreaks } from './htmlBlocks'
 import { markdownFrom } from './markdownConverter'
-import type { Page, Source } from './source'
-
-export type ExtractedPageMetadata = Omit<ExtractedContent, 'contentMarkdown'>
+import type { ExtractedPageMetadata, Page, Source } from './source'
 
 const MARK = 'data-hyday-selection'
 /** 小於這個寬度的是表情與圖示，存文字說明就好 */

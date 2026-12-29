@@ -12,7 +12,7 @@
   },
   "dependencies": {
     "@hyday-capture/organize-engine": "workspace:*",
-    "defuddle": "^0.19.13",
+    "@hyday-capture/page-extract": "workspace:*",
     "tldts": "^7.6.10"
   },
   "devDependencies": {
