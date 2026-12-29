@@ -82,6 +82,43 @@ function permalink(href: string): Permalink | undefined {
   return undefined
 }
 
+/** 頁面內嵌資料裡的所有物件 */
+function embeddedRecords(document: Document): Record<string, unknown>[] {
+  const records: Record<string, unknown>[] = []
+  const collect = (value: unknown) => {
+    if (typeof value !== 'object' || value === null) return
+    if (!Array.isArray(value)) records.push(value as Record<string, unknown>)
+    Object.values(value).forEach(collect)
+  }
+  for (const script of document.querySelectorAll('script[type="application/json"]')) {
+    try {
+      collect(JSON.parse(script.textContent ?? ''))
+    } catch {
+      // 壞掉的 JSON 跳過，換下一份
+    }
+  }
+  return records
+}
+
+/**
+ * 網址所指的那篇貼文目前使用的編號。同一篇貼文有數字編號與 pfbid，pfbid 還會更換，所以網址裡的
+ * 編號可能和頁面上的不同（2026-12-29 實測）。頁面資料以路由記下這個網址的 storyID，再以同一個
+ * storyID 帶出貼文現在的網址；兩者都對得上才算，頁面上其他貼文的 storyID 不同
+ */
+function postIds(document: Document, page: Permalink): Set<string> {
+  const records = embeddedRecords(document)
+  const idOf = (url: unknown) =>
+    typeof url === 'string' && URL.canParse(url, page.url) ? permalink(new URL(url, page.url).href)?.id : undefined
+  const storyIds = new Set(
+    records
+      .filter(({ url }) => idOf(url) === page.id)
+      .map(({ rootView }) => (rootView as { props?: { storyID?: unknown } } | undefined)?.props?.storyID)
+      .filter((id) => typeof id === 'string'),
+  )
+  const current = records.filter(({ id }) => typeof id === 'string' && storyIds.has(id)).map(({ url }) => idOf(url))
+  return new Set([page.id, ...current.filter((id) => id !== undefined)])
+}
+
 /** 舊式的單篇社團貼文網址，例如 /groups/demo?view=permalink&id=111 */
 function isOldGroupPost({ searchParams }: URL): boolean {
   return searchParams.get('view') === 'permalink'
@@ -398,8 +435,9 @@ export async function extractFacebookPost(
   const page = isGroupFeed ? undefined : permalink(pageUrl)
   const posts = postsIn(modal ?? Array.from(document.querySelectorAll('[role="main"]')).find(isShown) ?? document.body)
   // 單篇貼文的網址只認那一篇，對不到就不存，避免存成別人的貼文
-  const article = page
-    ? posts.find((post) => permalinkOf(post)?.id === page.id)
+  const ids = page && postIds(document, page)
+  const article = ids
+    ? posts.find((post) => ids.has(permalinkOf(post)?.id ?? ''))
     : isFeed(pageUrl)
       ? postAtCenter(posts, document)
       : undefined

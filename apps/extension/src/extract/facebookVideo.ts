@@ -27,7 +27,7 @@ export type FacebookVideo = {
 
 /**
  * 認得單支影片的網址，收斂成標準網址：Reel 留 `/reel/<id>`，watch 頁與粉專的
- * `/videos/<id>` 一律收成 `watch/?v=<id>`。`/reel/`、`/watch/` 首頁沒有特定影片，不算
+ * `/videos/<id>`（編號前可能有標題）一律收成 `watch/?v=<id>`。`/reel/`、`/watch/` 首頁沒有特定影片，不算
  */
 export function parseFacebookVideoUrl(url: string): { id: string; url: string } | undefined {
   try {
@@ -37,7 +37,7 @@ export function parseFacebookVideoUrl(url: string): { id: string; url: string } 
     if (reel) return { id: reel, url: `https://www.facebook.com/reel/${reel}` }
     const watch = /^\/watch\/?$/.test(parsed.pathname) ? parsed.searchParams.get('v') : null
     const video = (watch && /^\d+$/.test(watch) ? watch : undefined) ??
-      parsed.pathname.match(/^\/[^/]+\/videos\/(\d+)\/?$/)?.[1]
+      parsed.pathname.match(/^\/[^/]+\/videos\/(?:[^/]+\/)?(\d+)\/?$/)?.[1]
     if (video) return { id: video, url: `https://www.facebook.com/watch/?v=${video}` }
     return undefined
   } catch {

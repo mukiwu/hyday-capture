@@ -366,6 +366,47 @@ describe('extractFacebookPost', () => {
     ).toMatchObject({ contentMarkdown: '社團貼文' })
   })
 
+  describe('網址裡的編號和頁面上的不同', () => {
+    /** Facebook 頁面資料的形狀：路由記著目前網址的 storyID，貼文以同一個 storyID 帶著現在的網址 */
+    const data = (url: string, stories: Record<string, string>) =>
+      `<script type="application/json">${JSON.stringify({
+        route: { url, rootView: { props: { storyID: 'story-1' } } },
+        stories: Object.entries(stories).map(([id, permalink]) => ({ node: { id, url: permalink } })),
+      })}</script>`
+    const feed = `<div role="main">
+      ${post({ author: '其他作者', link: `${PAGE}/posts/pfbidOther`, message: '推薦的貼文' })}
+      ${post({ message: '目標貼文' })}</div>`
+    const stories = { 'story-1': POST, 'story-2': `${PAGE}/posts/pfbidOther` }
+
+    it.each([
+      '/demo.page/posts/pfbidReplaced',
+      '/demo.page/posts/10100000000000001',
+      '/permalink.php?story_fbid=pfbidReplaced&id=9',
+    ])('%s 以頁面資料認定是哪一篇', async (path) => {
+      render(feed + data(path, stories))
+      const url = `https://www.facebook.com${path}`
+      expect(await extractFacebookPost(document, `${url}${path.includes('?') ? '&' : '?'}ref=share`)).toMatchObject({
+        url,
+        author: '示範作者',
+        contentMarkdown: '目標貼文',
+      })
+    })
+
+    it('頁面資料沒有指出是哪一篇、屬於其他網址，或那一篇不在畫面上時不存', async () => {
+      const path = '/demo.page/posts/pfbidReplaced'
+      for (const json of [
+        '',
+        '<script type="application/json">{壞掉</script>',
+        data('/demo.page/posts/pfbidPrevious', stories),
+        data(path, { 'story-2': POST }),
+        data(path, { 'story-1': `${PAGE}/posts/pfbidMissing`, 'story-2': POST }),
+      ]) {
+        render(feed + json)
+        expect(await extractFacebookPost(document, `https://www.facebook.com${path}`), json).toBeUndefined()
+      }
+    })
+  })
+
   it('以查詢參數指定的單篇貼文也能對應', async () => {
     render(`<div role="main">
       ${post({ link: '/permalink.php?story_fbid=111&id=9', message: '其他貼文' })}
