@@ -15,10 +15,11 @@ describe('parseFacebookVideoUrl', () => {
     })
   })
 
-  it('認得 watch 頁與粉專的 /videos/<id>，收斂成 watch 網址', () => {
+  it('認得 watch 頁與粉專的 /videos/<id>，編號前可以有標題，收斂成 watch 網址', () => {
     const watch = { id: '1000000000000002', url: 'https://www.facebook.com/watch/?v=1000000000000002' }
     expect(parseFacebookVideoUrl('https://www.facebook.com/watch/?v=1000000000000002&ref=x')).toEqual(watch)
     expect(parseFacebookVideoUrl('https://www.facebook.com/somepage/videos/1000000000000002/')).toEqual(watch)
+    expect(parseFacebookVideoUrl('https://www.facebook.com/somepage/videos/demo-title/1000000000000002/')).toEqual(watch)
   })
 
   it('Reel 首頁、watch 首頁與其他網站不算', () => {

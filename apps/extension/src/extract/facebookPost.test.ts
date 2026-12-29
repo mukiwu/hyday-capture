@@ -269,9 +269,17 @@ describe('extractFacebookPost', () => {
       expect(await readSelectedPost(...select(messages()[0]!), PAGE)).toMatchObject({ url: `${GROUP}/posts/456`, author: '示範成員' })
     })
 
-    it('匿名發文沒有作者，不存；選取時也不把社團名稱或被標註的成員當成作者', async () => {
+    it('找不到作者時存內文、作者留空，不把社團名稱、匿名稱呼或內文標註的成員當成作者', async () => {
       render(groupPost('<span>匿名成員</span>').replace('社團貼文', '社團貼文 <a href="/groups/demo/user/9/">被標註的成員</a>'))
-      expect(await extractFacebookPost(document, `${GROUP}/posts/456/`)).toBeUndefined()
+      const saved = await extractFacebookPost(document, `${GROUP}/posts/456/`)
+      expect(saved).toMatchObject({ url: `${GROUP}/posts/456`, title: '社團貼文 被標註的成員' })
+      expect(saved?.contentMarkdown).toContain('社團貼文')
+      expect(saved).not.toHaveProperty('author')
+      // 未登入時，成員的名稱連到個人頁
+      render(groupPost('<a href="https://www.facebook.com/demo.member">示範成員</a>'))
+      expect(await extractFacebookPost(document, `${GROUP}/posts/456/`)).not.toHaveProperty('author')
+      expect(await extractFacebookPost(document, `${GROUP}/posts/999/`)).toBeUndefined()
+      render(groupPost('<span>匿名成員</span>').replace('社團貼文', '社團貼文 <a href="/groups/demo/user/9/">被標註的成員</a>'))
       const [message] = document.querySelectorAll('[data-ad-rendering-role="story_message"]')
       expect(await readSelectedPost(...select(message!), GROUP)).not.toHaveProperty('author')
     })
@@ -366,6 +374,47 @@ describe('extractFacebookPost', () => {
     ).toMatchObject({ contentMarkdown: '社團貼文' })
   })
 
+  describe('網址裡的編號和頁面上的不同', () => {
+    /** Facebook 頁面資料的形狀：路由記著目前網址的 storyID，貼文以同一個 storyID 帶著現在的網址 */
+    const data = (url: string, stories: Record<string, string>) =>
+      `<script type="application/json">${JSON.stringify({
+        route: { url, rootView: { props: { storyID: 'story-1' } } },
+        stories: Object.entries(stories).map(([id, permalink]) => ({ node: { id, url: permalink } })),
+      })}</script>`
+    const feed = `<div role="main">
+      ${post({ author: '其他作者', link: `${PAGE}/posts/pfbidOther`, message: '推薦的貼文' })}
+      ${post({ message: '目標貼文' })}</div>`
+    const stories = { 'story-1': POST, 'story-2': `${PAGE}/posts/pfbidOther` }
+
+    it.each([
+      '/demo.page/posts/pfbidReplaced',
+      '/demo.page/posts/10100000000000001',
+      '/permalink.php?story_fbid=pfbidReplaced&id=9',
+    ])('%s 以頁面資料認定是哪一篇', async (path) => {
+      render(feed + data(path, stories))
+      const url = `https://www.facebook.com${path}`
+      expect(await extractFacebookPost(document, `${url}${path.includes('?') ? '&' : '?'}ref=share`)).toMatchObject({
+        url,
+        author: '示範作者',
+        contentMarkdown: '目標貼文',
+      })
+    })
+
+    it('頁面資料沒有指出是哪一篇、屬於其他網址，或那一篇不在畫面上時不存', async () => {
+      const path = '/demo.page/posts/pfbidReplaced'
+      for (const json of [
+        '',
+        '<script type="application/json">{壞掉</script>',
+        data('/demo.page/posts/pfbidPrevious', stories),
+        data(path, { 'story-2': POST }),
+        data(path, { 'story-1': `${PAGE}/posts/pfbidMissing`, 'story-2': POST }),
+      ]) {
+        render(feed + json)
+        expect(await extractFacebookPost(document, `https://www.facebook.com${path}`), json).toBeUndefined()
+      }
+    })
+  })
+
   it('以查詢參數指定的單篇貼文也能對應', async () => {
     render(`<div role="main">
       ${post({ link: '/permalink.php?story_fbid=111&id=9', message: '其他貼文' })}
@@ -455,9 +504,12 @@ describe('extractFacebookPost', () => {
     expect(await extractFacebookPost(document, PAGE)).toBeUndefined()
   })
 
-  it('沒有個人頁連結的匿名名稱不當成作者，貼文不存', async () => {
+  it('沒有個人頁連結的名稱不當成作者，單篇網址存內文，動態牆不存', async () => {
     render(`<div role="main">${post({ message: '<div dir="auto">貼文</div>' }).replace('<a href="/demo.page">示範作者</a>', '匿名成員')}</div>`)
     expect(await extractFacebookPost(document, PAGE)).toBeUndefined()
+    const saved = await extractFacebookPost(document, POST)
+    expect(saved?.contentMarkdown).toBe('貼文')
+    expect(saved).not.toHaveProperty('author')
     expect(await readSelectedPost(...select(messages()[0]!), PAGE)).not.toHaveProperty('author')
   })
 
