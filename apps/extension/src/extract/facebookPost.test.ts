@@ -269,9 +269,17 @@ describe('extractFacebookPost', () => {
       expect(await readSelectedPost(...select(messages()[0]!), PAGE)).toMatchObject({ url: `${GROUP}/posts/456`, author: '示範成員' })
     })
 
-    it('匿名發文沒有作者，不存；選取時也不把社團名稱或被標註的成員當成作者', async () => {
+    it('找不到作者時存內文、作者留空，不把社團名稱、匿名稱呼或內文標註的成員當成作者', async () => {
       render(groupPost('<span>匿名成員</span>').replace('社團貼文', '社團貼文 <a href="/groups/demo/user/9/">被標註的成員</a>'))
-      expect(await extractFacebookPost(document, `${GROUP}/posts/456/`)).toBeUndefined()
+      const saved = await extractFacebookPost(document, `${GROUP}/posts/456/`)
+      expect(saved).toMatchObject({ url: `${GROUP}/posts/456`, title: '社團貼文 被標註的成員' })
+      expect(saved?.contentMarkdown).toContain('社團貼文')
+      expect(saved).not.toHaveProperty('author')
+      // 未登入時，成員的名稱連到個人頁
+      render(groupPost('<a href="https://www.facebook.com/demo.member">示範成員</a>'))
+      expect(await extractFacebookPost(document, `${GROUP}/posts/456/`)).not.toHaveProperty('author')
+      expect(await extractFacebookPost(document, `${GROUP}/posts/999/`)).toBeUndefined()
+      render(groupPost('<span>匿名成員</span>').replace('社團貼文', '社團貼文 <a href="/groups/demo/user/9/">被標註的成員</a>'))
       const [message] = document.querySelectorAll('[data-ad-rendering-role="story_message"]')
       expect(await readSelectedPost(...select(message!), GROUP)).not.toHaveProperty('author')
     })
@@ -496,9 +504,12 @@ describe('extractFacebookPost', () => {
     expect(await extractFacebookPost(document, PAGE)).toBeUndefined()
   })
 
-  it('沒有個人頁連結的匿名名稱不當成作者，貼文不存', async () => {
+  it('沒有個人頁連結的名稱不當成作者，單篇網址存內文，動態牆不存', async () => {
     render(`<div role="main">${post({ message: '<div dir="auto">貼文</div>' }).replace('<a href="/demo.page">示範作者</a>', '匿名成員')}</div>`)
     expect(await extractFacebookPost(document, PAGE)).toBeUndefined()
+    const saved = await extractFacebookPost(document, POST)
+    expect(saved?.contentMarkdown).toBe('貼文')
+    expect(saved).not.toHaveProperty('author')
     expect(await readSelectedPost(...select(messages()[0]!), PAGE)).not.toHaveProperty('author')
   })
 

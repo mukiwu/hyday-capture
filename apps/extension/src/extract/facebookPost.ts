@@ -445,9 +445,9 @@ export async function extractFacebookPost(
   // 不以附的影片代替貼文網址，那可能是別人的影片
   const source = sourceUrl(article)
   if (!source) return undefined
-  // 匿名發文沒有作者，改由使用者選取
+  // 單篇網址已確定是哪一篇，找不到作者時留空；動態牆要以作者告訴使用者存了哪一篇，找不到就不存
   const name = nameIn(postAuthor(article))
-  if (!name) return undefined
+  if (!page && !name) return undefined
 
   const expanded = await expand(article)
   // 展開時 Facebook 可能換掉整個內文區塊，展開後才讀
@@ -491,7 +491,7 @@ export async function extractFacebookPost(
   return {
     url: page?.url ?? source,
     title: titleFrom(text, name),
-    author: name,
+    ...(name && { author: name }),
     contentMarkdown,
     ...(!page && { notice: `已存入畫面中央的貼文，作者：${name}` }),
   }
